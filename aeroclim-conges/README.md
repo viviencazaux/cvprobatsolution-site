@@ -1,0 +1,90 @@
+# AEROCLIM – Gestion des congés
+
+Application web de gestion des congés de l'entreprise AEROCLIM.
+
+## Fonctionnalités
+
+**Pour chaque salarié** (identifiant `prenom.nom`, mot de passe personnel)
+- Tableau de bord des soldes : congés payés à prendre, CP en cours d'acquisition, RTT
+- Demande d'absence : congés payés, RTT, arrêt maladie, événement familial, congé sans solde, absence exceptionnelle, avec gestion des demi-journées
+- Calcul automatique en jours ouvrés (hors week-ends et jours fériés français), avertissement en cas de solde insuffisant
+- Suivi et annulation de ses demandes
+- Planning partagé de l'équipe (les collègues voient « Absent », sans le motif)
+- Notifications dans l'application et par e-mail (si le salarié renseigne son adresse)
+
+**Pour les administrateurs** (Elodie Cordonnier, Marco Morera)
+- Validation ou refus des demandes (motif obligatoire en cas de refus), avec le solde du salarié et la liste des collègues déjà absents
+- Un administrateur ne peut pas valider sa propre demande : c'est l'autre administrateur qui le fait
+- Saisie directe d'une absence (ex. arrêt maladie), annulation d'une absence acceptée
+- Gestion des salariés : ajout, modification, désactivation, rôle, date d'entrée, droits CP/RTT
+- Réinitialisation des mots de passe
+- Corrections de solde (reprise des soldes existants, report, erreur)
+- Export CSV (ouvrable dans Excel) de toutes les absences d'une année
+
+## Règles de calcul
+
+- **Congés payés** : 25 jours ouvrés par an (modifiable par salarié), acquis à raison de 2,08 j par mois travaillé sur la période de référence du 1er juin au 31 mai. Les jours acquis sur une période se prennent du 1er juin suivant au 31 mai de l'année d'après. La pose par anticipation est possible (avertissement affiché à l'admin).
+- **RTT** : nombre de jours par an défini pour chaque salarié (0 par défaut), à utiliser dans l'année civile.
+- **Mise en service** : sans date d'entrée renseignée, le salarié est considéré comme présent sur toute la période. **Pensez à saisir les soldes actuels de chacun** (fiche salarié → « Corriger un solde ») pour partir des bons chiffres.
+
+## Lancer en local
+
+Prérequis : Node.js 22.5 ou plus récent.
+
+```bash
+cd aeroclim-conges
+npm install
+npm start
+```
+
+Ouvrez ensuite http://localhost:3000.
+
+Au premier démarrage, les 40 comptes sont créés et leurs **mots de passe provisoires** sont écrits dans
+`data/identifiants-initiaux.csv`. Ce fichier est à transmettre aux salariés, puis à **supprimer**. Chacun doit
+choisir son propre mot de passe à sa première connexion.
+
+Tests automatiques : `npm test`
+
+### Outils de secours
+
+```bash
+node src/cli.js list                              # liste des comptes
+node src/cli.js reset-password elodie.cordonnier  # nouveau mot de passe provisoire
+```
+
+## Logo
+
+Le logo affiché est `public/img/logo.svg` (reproduction simplifiée). Pour utiliser le logo officiel, déposez
+le fichier dans `public/img/logo.png` : il remplacera automatiquement le logo par défaut.
+
+## Mise en ligne sur un VPS OVH
+
+1. Commander un VPS OVHcloud (Ubuntu ou Debian) et un nom de domaine, par exemple `conges.aeroclim.fr`.
+2. Dans la zone DNS du domaine, faire pointer un enregistrement `A` vers l'adresse IP du VPS.
+3. Sur le VPS, installer Docker, copier le dossier `aeroclim-conges`, puis :
+   ```bash
+   cp .env.example .env    # puis remplir APP_URL et les paramètres SMTP
+   docker compose up -d --build
+   ```
+4. Mettre un reverse proxy HTTPS devant l'application, par exemple Caddy (certificat Let's Encrypt automatique).
+   Fichier `/etc/caddy/Caddyfile` :
+   ```
+   conges.aeroclim.fr {
+       reverse_proxy 127.0.0.1:3000
+   }
+   ```
+5. **Sauvegardes** : toutes les données sont dans le dossier `data/` (fichier `conges.db`). Sauvegardez-le régulièrement
+   (par exemple chaque nuit avec `sqlite3 data/conges.db ".backup sauvegarde.db"`).
+
+## Structure
+
+```
+server.js          démarrage du serveur
+src/app.js         API (authentification, demandes, administration)
+src/balances.js    calcul des soldes et types d'absence
+src/calendar.js    jours ouvrés et jours fériés
+src/db.js          base de données SQLite
+src/seed.js        liste initiale des salariés
+public/            interface web (HTML, CSS, JavaScript)
+test/              tests automatiques
+```

@@ -1,0 +1,646 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const express = require('express');
+const helmet = require('helmet');
+const bcrypt = require('bcryptjs');
+
+const cal = require('./calendar');
+const bal = require('./balances');
+const { transaction } = require('./db');
+const { makeUsername, generatePassword, titleCase } = require('./seed');
+
+const SESSION_COOKIE = 'aeroclim_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 heures
+const STATUS_LABELS = { pending: 'en attente', approved: 'acceptée', refused: 'refusée', cancelled: 'annulée' };
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const fail = (status, message) => {
+  throw new HttpError(status, message);
+};
+
+function frDate(str) {
+  return str ? `${str.slice(8, 10)}/${str.slice(5, 7)}/${str.slice(0, 4)}` : '';
+}
+
+function describeRequest(r) {
+  const type = bal.LEAVE_TYPE_MAP[r.type]?.label || r.type;
+  const start = frDate(r.start_date) + (r.start_period === 'pm' ? ' (après-midi)' : '');
+  const end = frDate(r.end_date) + (r.end_period === 'am' ? ' (matin)' : '');
+  const period = r.start_date === r.end_date && r.start_period === r.end_period ? `le ${start}` : `du ${start} au ${end}`;
+  return `${type} ${period} – ${r.days} jour${r.days > 1 ? 's' : ''}`;
+}
+
+function publicUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    first_name: u.first_name,
+    last_name: u.last_name,
+    email: u.email,
+    role: u.role,
+    active: Boolean(u.active),
+    must_change_password: Boolean(u.must_change_password),
+    hire_date: u.hire_date,
+    cp_days_per_year: u.cp_days_per_year,
+    rtt_days_per_year: u.rtt_days_per_year,
+  };
+}
+
+function cookieValue(req, name) {
+  const header = req.headers.cookie || '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > -1 && part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return null;
+}
+
+function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir = path.join(__dirname, '..', 'public') }) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:'],
+          styleSrc: ["'self'"],
+          styleSrcAttr: ["'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          upgradeInsecureRequests: null, // l'application doit aussi fonctionner en HTTP en local
+        },
+      },
+    })
+  );
+  app.use(express.json({ limit: '100kb' }));
+
+  // ---------- Requêtes SQL fréquentes ----------
+  const q = {
+    userById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    userByUsername: db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE'),
+    admins: db.prepare("SELECT * FROM users WHERE role = 'admin' AND active = 1"),
+    requestById: db.prepare('SELECT * FROM leave_requests WHERE id = ?'),
+    addNotif: db.prepare('INSERT INTO notifications (user_id, message, link) VALUES (?, ?, ?)'),
+    audit: db.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?, ?, ?)'),
+  };
+
+  function notify(user, message, link, emailSubject) {
+    q.addNotif.run(user.id, message, link || null);
+    if (user.email && mailer) {
+      const url = appUrl ? `\n\nAccéder à l'application : ${appUrl}${link || ''}` : '';
+      mailer.send(user.email, emailSubject || 'AEROCLIM Congés', `Bonjour ${user.first_name},\n\n${message}${url}\n\nAEROCLIM – Gestion des congés`);
+    }
+  }
+
+  function audit(userId, action, details) {
+    q.audit.run(userId, action, details ? JSON.stringify(details) : null);
+  }
+
+  // ---------- Sessions ----------
+  function createSession(res, userId) {
+    const token = crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, Date.now() + SESSION_TTL_MS);
+    res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: secureCookies, maxAge: SESSION_TTL_MS, path: '/' });
+  }
+
+  app.use((req, _res, next) => {
+    const token = cookieValue(req, SESSION_COOKIE);
+    if (token) {
+      const session = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
+      if (session && session.expires_at > Date.now()) {
+        const user = q.userById.get(session.user_id);
+        if (user && user.active) {
+          req.user = user;
+          req.sessionToken = token;
+          // Prolonge la session (expiration glissante)
+          db.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?').run(Date.now() + SESSION_TTL_MS, token);
+        }
+      } else if (session) {
+        db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+      }
+    }
+    next();
+  });
+
+  // Protection CSRF : toute requête de modification doit venir de l'application (en-tête personnalisé).
+  app.use('/api', (req, _res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('X-Requested-With') !== 'aeroclim') {
+      return next(new HttpError(403, 'Requête refusée.'));
+    }
+    next();
+  });
+
+  const requireAuth = (req, _res, next) => (req.user ? next() : next(new HttpError(401, 'Veuillez vous connecter.')));
+  const requireAdmin = (req, _res, next) =>
+    req.user?.role === 'admin' ? next() : next(new HttpError(403, 'Accès réservé aux administrateurs.'));
+  // Tant que le mot de passe provisoire n'a pas été changé, seules quelques routes sont accessibles.
+  const requirePasswordChanged = (req, _res, next) =>
+    req.user?.must_change_password ? next(new HttpError(403, 'Vous devez changer votre mot de passe provisoire.')) : next();
+
+  // ---------- Limitation des tentatives de connexion ----------
+  const attempts = new Map();
+  function tooManyAttempts(key) {
+    const now = Date.now();
+    const entry = attempts.get(key);
+    if (!entry || entry.reset < now) return false;
+    return entry.count >= 8;
+  }
+  function recordFailure(key) {
+    const now = Date.now();
+    const entry = attempts.get(key);
+    if (!entry || entry.reset < now) attempts.set(key, { count: 1, reset: now + 15 * 60 * 1000 });
+    else entry.count++;
+  }
+
+  // ---------- Authentification ----------
+  app.post('/api/login', (req, res) => {
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const key = `${req.ip}|${username}`;
+    if (tooManyAttempts(key)) fail(429, 'Trop de tentatives. Réessayez dans 15 minutes.');
+    const user = q.userByUsername.get(username);
+    if (!user || !user.active || !bcrypt.compareSync(password, user.password_hash)) {
+      recordFailure(key);
+      fail(401, 'Identifiant ou mot de passe incorrect.');
+    }
+    attempts.delete(key);
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+    createSession(res, user.id);
+    audit(user.id, 'login');
+    res.json({ user: publicUser(user) });
+  });
+
+  app.post('/api/logout', (req, res) => {
+    if (req.sessionToken) db.prepare('DELETE FROM sessions WHERE token = ?').run(req.sessionToken);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/me', requireAuth, (req, res) => {
+    const unread = db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0').get(req.user.id).n;
+    const pendingToReview =
+      req.user.role === 'admin'
+        ? db.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending' AND user_id != ?").get(req.user.id).n
+        : 0;
+    res.json({
+      user: publicUser(req.user),
+      balances: bal.computeBalances(db, req.user),
+      unread,
+      pendingToReview,
+      today: cal.todayStr(),
+    });
+  });
+
+  app.post('/api/me/password', requireAuth, (req, res) => {
+    const current = String(req.body?.current || '');
+    const next = String(req.body?.password || '');
+    if (!bcrypt.compareSync(current, req.user.password_hash)) fail(400, 'Le mot de passe actuel est incorrect.');
+    if (next.length < 8) fail(400, 'Le nouveau mot de passe doit contenir au moins 8 caractères.');
+    if (!/[A-Za-z]/.test(next) || !/\d/.test(next)) fail(400, 'Le mot de passe doit contenir au moins une lettre et un chiffre.');
+    if (next === current) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
+    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(bcrypt.hashSync(next, 10), req.user.id);
+    // Déconnecte les autres sessions
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(req.user.id, req.sessionToken);
+    audit(req.user.id, 'password_changed');
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/me', requireAuth, requirePasswordChanged, (req, res) => {
+    const email = String(req.body?.email ?? '').trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Adresse e-mail invalide.');
+    db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email || null, req.user.id);
+    res.json({ user: publicUser(q.userById.get(req.user.id)) });
+  });
+
+  // ---------- Référentiels ----------
+  app.get('/api/leave-types', requireAuth, (_req, res) => res.json(bal.LEAVE_TYPES));
+
+  app.get('/api/holidays', requireAuth, (req, res) => {
+    const year = Number(req.query.year) || Number(cal.todayStr().slice(0, 4));
+    const list = cal.frenchHolidays(year);
+    res.json(Object.entries(list).map(([date, label]) => ({ date, label })).sort((a, b) => a.date.localeCompare(b.date)));
+  });
+
+  // ---------- Demandes de congés ----------
+  function validateRequestInput(body) {
+    const type = String(body?.type || '');
+    const start_date = String(body?.start_date || '');
+    const end_date = String(body?.end_date || start_date);
+    const start_period = body?.start_period === 'pm' ? 'pm' : 'full';
+    const end_period = body?.end_period === 'am' ? 'am' : 'full';
+    const comment = String(body?.comment || '').trim().slice(0, 500);
+    if (!bal.LEAVE_TYPE_MAP[type]) fail(400, "Type d'absence invalide.");
+    if (!cal.parseDate(start_date) || !cal.parseDate(end_date)) fail(400, 'Dates invalides.');
+    if (end_date < start_date) fail(400, 'La date de fin doit être postérieure à la date de début.');
+    const spanDays = (cal.parseDate(end_date) - cal.parseDate(start_date)) / 86400000;
+    if (spanDays > 366) fail(400, 'Une demande ne peut pas dépasser un an.');
+    const days = cal.countWorkingDays(start_date, end_date, start_period, end_period);
+    if (days <= 0) fail(400, 'La période sélectionnée ne contient aucun jour ouvré.');
+    return { type, start_date, end_date, start_period, end_period, comment, days };
+  }
+
+  function findOverlap(userId, input, excludeId = 0) {
+    return db
+      .prepare(
+        `SELECT * FROM leave_requests WHERE user_id = ? AND id != ? AND status IN ('pending', 'approved')
+         AND start_date <= ? AND end_date >= ?`
+      )
+      .all(userId, excludeId, input.end_date, input.start_date)
+      .find((r) => {
+        // Comparaison par demi-journées (matin / après-midi)
+        const a = halfDayRange(r);
+        const b = halfDayRange(input);
+        return a[0] <= b[1] && b[0] <= a[1];
+      });
+  }
+
+  function halfDayRange(r) {
+    const s = (cal.parseDate(r.start_date).getTime() / 86400000) * 2 + (r.start_period === 'pm' ? 1 : 0);
+    const e = (cal.parseDate(r.end_date).getTime() / 86400000) * 2 + (r.end_period === 'am' ? 0 : 1);
+    return [s, e];
+  }
+
+  function buildWarnings(user, input, excludePending = 0) {
+    const warnings = [];
+    const available = bal.availableForRequest(db, user, input.type, input.start_date);
+    if (available) {
+      const avail = available.available + excludePending;
+      if (input.days > avail) {
+        warnings.push(`Solde insuffisant : ${avail} jour(s) disponible(s) (${available.label}) pour ${input.days} jour(s) demandé(s).`);
+      }
+    }
+    if (input.start_date < cal.todayStr() && input.type !== 'maladie') warnings.push('La demande porte sur des dates passées.');
+    return { warnings, available };
+  }
+
+  app.post('/api/requests/preview', requireAuth, requirePasswordChanged, (req, res) => {
+    const targetUser = req.user.role === 'admin' && req.body?.user_id ? q.userById.get(Number(req.body.user_id)) : req.user;
+    if (!targetUser) fail(404, 'Salarié introuvable.');
+    const input = validateRequestInput(req.body);
+    const { warnings, available } = buildWarnings(targetUser, input);
+    const overlap = findOverlap(targetUser.id, input);
+    if (overlap) warnings.unshift(`Chevauche une demande existante : ${describeRequest(overlap)}.`);
+    res.json({ days: input.days, warnings, available, blocking: Boolean(overlap) });
+  });
+
+  app.get('/api/requests/mine', requireAuth, (req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT r.*, d.first_name AS decided_by_first, d.last_name AS decided_by_last
+         FROM leave_requests r LEFT JOIN users d ON d.id = r.decided_by
+         WHERE r.user_id = ? ORDER BY r.start_date DESC, r.id DESC`
+      )
+      .all(req.user.id);
+    res.json(rows);
+  });
+
+  app.post('/api/requests', requireAuth, requirePasswordChanged, (req, res) => {
+    const input = validateRequestInput(req.body);
+    const overlap = findOverlap(req.user.id, input);
+    if (overlap) fail(409, `Cette période chevauche une demande existante : ${describeRequest(overlap)}.`);
+    const { warnings } = buildWarnings(req.user, input);
+    const info = db
+      .prepare(
+        `INSERT INTO leave_requests (user_id, type, start_date, start_period, end_date, end_period, days, comment)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(req.user.id, input.type, input.start_date, input.start_period, input.end_date, input.end_period, input.days, input.comment || null);
+    const created = q.requestById.get(info.lastInsertRowid);
+    audit(req.user.id, 'request_created', { id: created.id });
+    const name = `${req.user.first_name} ${req.user.last_name}`;
+    for (const admin of q.admins.all()) {
+      if (admin.id === req.user.id) continue;
+      notify(admin, `Nouvelle demande de ${name} : ${describeRequest(created)}.`, '#/admin/demandes', `Nouvelle demande de congés – ${name}`);
+    }
+    res.status(201).json({ request: created, warnings });
+  });
+
+  app.post('/api/requests/:id/cancel', requireAuth, requirePasswordChanged, (req, res) => {
+    const r = q.requestById.get(Number(req.params.id));
+    if (!r || r.user_id !== req.user.id) fail(404, 'Demande introuvable.');
+    if (!['pending', 'approved'].includes(r.status)) fail(400, 'Cette demande ne peut plus être annulée.');
+    if (r.status === 'approved' && r.start_date <= cal.todayStr()) {
+      fail(400, "Une absence déjà commencée ne peut pas être annulée. Contactez un administrateur.");
+    }
+    db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(r.id);
+    audit(req.user.id, 'request_cancelled', { id: r.id });
+    const name = `${req.user.first_name} ${req.user.last_name}`;
+    for (const admin of q.admins.all()) {
+      if (admin.id === req.user.id) continue;
+      notify(admin, `${name} a annulé sa demande : ${describeRequest(r)}.`, '#/admin/demandes', `Annulation de congés – ${name}`);
+    }
+    res.json({ ok: true });
+  });
+
+  // ---------- Planning partagé ----------
+  app.get('/api/calendar', requireAuth, requirePasswordChanged, (req, res) => {
+    const from = String(req.query.from || '');
+    const to = String(req.query.to || '');
+    if (!cal.parseDate(from) || !cal.parseDate(to) || to < from) fail(400, 'Période invalide.');
+    const isAdmin = req.user.role === 'admin';
+    const rows = db
+      .prepare(
+        `SELECT r.id, r.user_id, r.type, r.start_date, r.start_period, r.end_date, r.end_period, r.days, r.status,
+                u.first_name, u.last_name
+         FROM leave_requests r JOIN users u ON u.id = r.user_id
+         WHERE u.active = 1 AND r.start_date <= ? AND r.end_date >= ?
+           AND (r.status = 'approved' OR (r.status = 'pending' AND (? = 1 OR r.user_id = ?)))
+         ORDER BY u.last_name, u.first_name, r.start_date`
+      )
+      .all(to, from, isAdmin ? 1 : 0, req.user.id);
+    // Les salariés ne voient pas le motif des absences des collègues.
+    const events = rows.map((r) => (isAdmin || r.user_id === req.user.id ? r : { ...r, type: 'absence' }));
+    const users = db
+      .prepare('SELECT id, first_name, last_name FROM users WHERE active = 1 ORDER BY last_name, first_name')
+      .all();
+    const holidays = [];
+    for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+      for (const [date, label] of Object.entries(cal.frenchHolidays(y))) {
+        if (date >= from && date <= to) holidays.push({ date, label });
+      }
+    }
+    res.json({ events, users, holidays });
+  });
+
+  // ---------- Notifications ----------
+  app.get('/api/notifications', requireAuth, (req, res) => {
+    res.json(db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(req.user.id));
+  });
+  app.post('/api/notifications/read-all', requireAuth, (req, res) => {
+    db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user.id);
+    res.json({ ok: true });
+  });
+
+  // =================== ADMINISTRATION ===================
+  const admin = express.Router();
+  admin.use(requireAuth, requirePasswordChanged, requireAdmin);
+
+  admin.get('/requests', (req, res) => {
+    const where = [];
+    const params = [];
+    if (req.query.status) {
+      where.push('r.status = ?');
+      params.push(String(req.query.status));
+    }
+    if (req.query.user_id) {
+      where.push('r.user_id = ?');
+      params.push(Number(req.query.user_id));
+    }
+    if (req.query.year) {
+      where.push("strftime('%Y', r.start_date) = ?");
+      params.push(String(req.query.year));
+    }
+    const rows = db
+      .prepare(
+        `SELECT r.*, u.first_name, u.last_name, u.username,
+                d.first_name AS decided_by_first, d.last_name AS decided_by_last
+         FROM leave_requests r JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by
+         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+         ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.start_date DESC, r.id DESC
+         LIMIT 1000`
+      )
+      .all(...params);
+    // Pour les demandes en attente : solde disponible et collègues absents sur la même période
+    const enriched = rows.map((r) => {
+      if (r.status !== 'pending') return r;
+      const user = q.userById.get(r.user_id);
+      const { warnings } = buildWarnings(user, r, r.days);
+      const others = db
+        .prepare(
+          `SELECT u.first_name, u.last_name FROM leave_requests l JOIN users u ON u.id = l.user_id
+           WHERE l.status = 'approved' AND l.user_id != ? AND l.start_date <= ? AND l.end_date >= ?
+           GROUP BY l.user_id`
+        )
+        .all(r.user_id, r.end_date, r.start_date)
+        .map((o) => `${o.first_name} ${o.last_name}`);
+      return { ...r, warnings, others_absent: others };
+    });
+    res.json(enriched);
+  });
+
+  admin.post('/requests/:id/decide', (req, res) => {
+    const r = q.requestById.get(Number(req.params.id));
+    if (!r) fail(404, 'Demande introuvable.');
+    const decision = req.body?.decision;
+    const comment = String(req.body?.comment || '').trim().slice(0, 500);
+    if (!['approved', 'refused', 'cancelled'].includes(decision)) fail(400, 'Décision invalide.');
+    if (r.user_id === req.user.id) fail(403, 'Vous ne pouvez pas traiter votre propre demande : elle doit être validée par un autre administrateur.');
+    if (decision === 'cancelled') {
+      if (r.status !== 'approved') fail(400, 'Seule une absence acceptée peut être annulée.');
+    } else if (r.status !== 'pending') {
+      fail(400, 'Cette demande a déjà été traitée.');
+    }
+    if (decision === 'refused' && !comment) fail(400, 'Merci de préciser le motif du refus.');
+    db.prepare(
+      "UPDATE leave_requests SET status = ?, admin_comment = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?"
+    ).run(decision, comment || null, req.user.id, r.id);
+    audit(req.user.id, `request_${decision}`, { id: r.id });
+    const employee = q.userById.get(r.user_id);
+    const label = STATUS_LABELS[decision];
+    notify(
+      employee,
+      `Votre demande (${describeRequest(r)}) a été ${label} par ${req.user.first_name} ${req.user.last_name}.${comment ? ` Commentaire : ${comment}` : ''}`,
+      '#/mes-demandes',
+      `Votre demande de congés a été ${label}`
+    );
+    res.json({ request: q.requestById.get(r.id) });
+  });
+
+  // Saisie directe d'une absence par un administrateur (ex. arrêt maladie) : acceptée d'office.
+  admin.post('/requests', (req, res) => {
+    const employee = q.userById.get(Number(req.body?.user_id));
+    if (!employee) fail(404, 'Salarié introuvable.');
+    const input = validateRequestInput(req.body);
+    const overlap = findOverlap(employee.id, input);
+    if (overlap) fail(409, `Cette période chevauche une demande existante : ${describeRequest(overlap)}.`);
+    const info = db
+      .prepare(
+        `INSERT INTO leave_requests (user_id, type, start_date, start_period, end_date, end_period, days, comment,
+                                     status, decided_by, decided_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, datetime('now'))`
+      )
+      .run(employee.id, input.type, input.start_date, input.start_period, input.end_date, input.end_period, input.days, input.comment || null, req.user.id);
+    const created = q.requestById.get(info.lastInsertRowid);
+    audit(req.user.id, 'request_created_by_admin', { id: created.id, user_id: employee.id });
+    notify(employee, `Une absence a été enregistrée pour vous : ${describeRequest(created)}.`, '#/mes-demandes', 'Absence enregistrée');
+    res.status(201).json({ request: created });
+  });
+
+  // ---------- Salariés ----------
+  function readUserInput(body, existing) {
+    const first_name = titleCase(String(body?.first_name ?? existing?.first_name ?? '').trim());
+    const last_name = String(body?.last_name ?? existing?.last_name ?? '').trim().toUpperCase();
+    if (!first_name || !last_name) fail(400, 'Le nom et le prénom sont obligatoires.');
+    const email = String(body?.email ?? existing?.email ?? '').trim() || null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Adresse e-mail invalide.');
+    const role = (body?.role ?? existing?.role) === 'admin' ? 'admin' : 'employee';
+    const hire_date = String(body?.hire_date ?? existing?.hire_date ?? '').trim() || null;
+    if (hire_date && !cal.parseDate(hire_date)) fail(400, "Date d'entrée invalide.");
+    const cp = Number(body?.cp_days_per_year ?? existing?.cp_days_per_year ?? 25);
+    const rtt = Number(body?.rtt_days_per_year ?? existing?.rtt_days_per_year ?? 0);
+    if (!Number.isFinite(cp) || cp < 0 || cp > 60) fail(400, 'Nombre de jours de CP invalide.');
+    if (!Number.isFinite(rtt) || rtt < 0 || rtt > 60) fail(400, 'Nombre de jours de RTT invalide.');
+    const active = body?.active === undefined ? (existing ? existing.active : 1) : body.active ? 1 : 0;
+    return { first_name, last_name, email, role, hire_date, cp_days_per_year: cp, rtt_days_per_year: rtt, active };
+  }
+
+  admin.get('/users', (_req, res) => {
+    const users = db.prepare('SELECT * FROM users ORDER BY active DESC, last_name, first_name').all();
+    res.json(users.map((u) => ({ ...publicUser(u), balances: bal.computeBalances(db, u) })));
+  });
+
+  admin.post('/users', (req, res) => {
+    const data = readUserInput(req.body);
+    let username = String(req.body?.username || '').trim().toLowerCase() || makeUsername(data.first_name, data.last_name);
+    if (!/^[a-z0-9.-]{3,60}$/.test(username)) fail(400, 'Identifiant invalide (lettres minuscules, chiffres, points et tirets).');
+    if (q.userByUsername.get(username)) fail(409, `L'identifiant « ${username} » existe déjà.`);
+    const password = generatePassword();
+    const info = db
+      .prepare(
+        `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password, active,
+                            hire_date, cp_days_per_year, rtt_days_per_year)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+      )
+      .run(username, data.first_name, data.last_name, data.email, data.role, bcrypt.hashSync(password, 10), data.active, data.hire_date, data.cp_days_per_year, data.rtt_days_per_year);
+    audit(req.user.id, 'user_created', { id: Number(info.lastInsertRowid), username });
+    res.status(201).json({ user: publicUser(q.userById.get(info.lastInsertRowid)), temporaryPassword: password });
+  });
+
+  admin.put('/users/:id', (req, res) => {
+    const existing = q.userById.get(Number(req.params.id));
+    if (!existing) fail(404, 'Salarié introuvable.');
+    const data = readUserInput(req.body, existing);
+    if (existing.id === req.user.id && (data.role !== 'admin' || !data.active)) {
+      fail(400, 'Vous ne pouvez pas retirer vos propres droits administrateur ni désactiver votre compte.');
+    }
+    db.prepare(
+      `UPDATE users SET first_name = ?, last_name = ?, email = ?, role = ?, hire_date = ?, cp_days_per_year = ?,
+                        rtt_days_per_year = ?, active = ? WHERE id = ?`
+    ).run(data.first_name, data.last_name, data.email, data.role, data.hire_date, data.cp_days_per_year, data.rtt_days_per_year, data.active, existing.id);
+    if (!data.active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+    audit(req.user.id, 'user_updated', { id: existing.id });
+    res.json({ user: publicUser(q.userById.get(existing.id)) });
+  });
+
+  admin.post('/users/:id/reset-password', (req, res) => {
+    const user = q.userById.get(Number(req.params.id));
+    if (!user) fail(404, 'Salarié introuvable.');
+    const password = generatePassword();
+    transaction(db, () => {
+      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(bcrypt.hashSync(password, 10), user.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    });
+    audit(req.user.id, 'password_reset', { id: user.id });
+    res.json({ temporaryPassword: password, username: user.username });
+  });
+
+  // ---------- Ajustements de soldes ----------
+  admin.get('/users/:id/adjustments', (req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT a.*, u.first_name AS by_first, u.last_name AS by_last FROM balance_adjustments a
+         LEFT JOIN users u ON u.id = a.created_by WHERE a.user_id = ? ORDER BY a.id DESC`
+      )
+      .all(Number(req.params.id));
+    res.json(rows);
+  });
+
+  admin.post('/users/:id/adjustments', (req, res) => {
+    const user = q.userById.get(Number(req.params.id));
+    if (!user) fail(404, 'Salarié introuvable.');
+    const counter = req.body?.counter === 'rtt' ? 'rtt' : 'cp';
+    const days = Number(req.body?.days);
+    const period = Number(req.body?.period);
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 100) fail(400, 'Nombre de jours invalide.');
+    if (Math.round(days * 2) !== days * 2) fail(400, 'Le nombre de jours doit être un multiple de 0,5.');
+    if (!Number.isInteger(period) || period < 2000 || period > 2100) fail(400, 'Période invalide.');
+    if (!reason) fail(400, 'Merci de préciser le motif de la correction.');
+    db.prepare('INSERT INTO balance_adjustments (user_id, counter, period, days, reason, created_by) VALUES (?, ?, ?, ?, ?, ?)').run(
+      user.id, counter, period, days, reason, req.user.id
+    );
+    audit(req.user.id, 'balance_adjusted', { user_id: user.id, counter, period, days });
+    res.status(201).json({ balances: bal.computeBalances(db, user) });
+  });
+
+  admin.delete('/adjustments/:id', (req, res) => {
+    const row = db.prepare('SELECT * FROM balance_adjustments WHERE id = ?').get(Number(req.params.id));
+    if (!row) fail(404, 'Correction introuvable.');
+    db.prepare('DELETE FROM balance_adjustments WHERE id = ?').run(row.id);
+    audit(req.user.id, 'balance_adjustment_deleted', row);
+    res.json({ ok: true });
+  });
+
+  // ---------- Export CSV ----------
+  admin.get('/export.csv', (req, res) => {
+    const year = Number(req.query.year) || Number(cal.todayStr().slice(0, 4));
+    const rows = db
+      .prepare(
+        `SELECT r.*, u.last_name, u.first_name FROM leave_requests r JOIN users u ON u.id = r.user_id
+         WHERE r.start_date <= ? AND r.end_date >= ? ORDER BY u.last_name, u.first_name, r.start_date`
+      )
+      .all(`${year}-12-31`, `${year}-01-01`);
+    const esc = (v) => {
+      const s = String(v ?? '');
+      // Neutralise les formules (injection CSV) et échappe les guillemets
+      const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+      return /[;"\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const lines = [['Nom', 'Prénom', 'Type', 'Début', 'Fin', 'Jours ouvrés', 'Statut', 'Commentaire salarié', 'Commentaire admin', 'Demandé le'].join(';')];
+    for (const r of rows) {
+      lines.push(
+        [
+          r.last_name,
+          r.first_name,
+          bal.LEAVE_TYPE_MAP[r.type]?.label || r.type,
+          frDate(r.start_date) + (r.start_period === 'pm' ? ' après-midi' : ''),
+          frDate(r.end_date) + (r.end_period === 'am' ? ' matin' : ''),
+          String(r.days).replace('.', ','),
+          STATUS_LABELS[r.status],
+          r.comment,
+          r.admin_comment,
+          r.created_at,
+        ]
+          .map(esc)
+          .join(';')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="conges-aeroclim-${year}.csv"`);
+    res.send('﻿' + lines.join('\r\n') + '\r\n');
+  });
+
+  app.use('/api/admin', admin);
+  app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Ressource introuvable.')));
+
+  // ---------- Fichiers statiques ----------
+  app.get('/health', (_req, res) => res.json({ ok: true }));
+  // Logo : si un fichier public/img/logo.png est présent, il remplace le logo SVG par défaut.
+  app.get('/img/logo', (_req, res) => {
+    const png = path.join(publicDir, 'img', 'logo.png');
+    res.sendFile(fs.existsSync(png) ? png : path.join(publicDir, 'img', 'logo.svg'));
+  });
+  app.use(express.static(publicDir, { index: 'index.html', maxAge: '1h' }));
+
+  // ---------- Gestion des erreurs ----------
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Requête invalide.' });
+    console.error(err);
+    res.status(500).json({ error: 'Erreur interne du serveur.' });
+  });
+
+  return app;
+}
+
+module.exports = { createApp, describeRequest };

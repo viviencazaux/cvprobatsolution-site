@@ -1,0 +1,1016 @@
+/* AEROCLIM – Gestion des congés : application côté navigateur (sans framework). */
+(() => {
+  'use strict';
+
+  const $app = document.getElementById('app');
+  const $modal = document.getElementById('modal');
+  const state = { me: null, types: [], typeMap: {}, planningMonth: null, adminFilters: { status: '', user_id: '', year: '' } };
+
+  // ---------------- Utilitaires ----------------
+  const esc = (v) =>
+    String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fmtDays = (n) => {
+    const v = Math.round(Number(n || 0) * 100) / 100;
+    return String(v).replace('.', ',');
+  };
+  const plural = (n, word) => `${fmtDays(n)} ${word}${Math.abs(n) > 1 ? 's' : ''}`;
+  const frDate = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
+  const frDateLong = (s) =>
+    s ? new Date(s + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const frDateTime = (s) => (s ? new Date(s.replace(' ', 'T') + 'Z').toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const initials = (u) => `${u.first_name?.[0] || ''}${u.last_name?.[0] || ''}`.toUpperCase();
+  const STATUS = { pending: 'En attente', approved: 'Acceptée', refused: 'Refusée', cancelled: 'Annulée' };
+  const statusBadge = (s) => `<span class="badge ${esc(s)}">${STATUS[s] || esc(s)}</span>`;
+  const typeChip = (code) => {
+    const t = state.typeMap[code] || { label: 'Absence', color: '#555' };
+    return `<span class="type-chip" style="--chip:${esc(t.color)}">${esc(t.label)}</span>`;
+  };
+  const periodText = (r) => {
+    const tag = (t) => ` <span class="muted small">(${t})</span>`;
+    if (r.start_date === r.end_date) {
+      const half = r.start_period === 'pm' ? tag('après-midi') : r.end_period === 'am' ? tag('matin') : '';
+      return `${frDate(r.start_date)}${half}`;
+    }
+    const s = frDate(r.start_date) + (r.start_period === 'pm' ? tag('après-midi') : '');
+    const e = frDate(r.end_date) + (r.end_period === 'am' ? tag('matin') : '');
+    return `${s} → ${e}`;
+  };
+  const isoToday = () => state.me?.today || new Date().toISOString().slice(0, 10);
+
+  function toast(message, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    document.getElementById('toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4500);
+  }
+
+  async function api(path, { method = 'GET', body } = {}) {
+    const res = await fetch(`/api${path}`, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'aeroclim' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* réponse vide */
+    }
+    if (!res.ok) {
+      const err = new Error(data?.error || `Erreur ${res.status}`);
+      err.status = res.status;
+      if (res.status === 401 && path !== '/login') {
+        state.me = null;
+        renderLogin();
+      }
+      throw err;
+    }
+    return data;
+  }
+
+  function formData(form) {
+    return Object.fromEntries(new FormData(form).entries());
+  }
+
+  function openModal(title, bodyHtml, footHtml = '') {
+    $modal.innerHTML = `
+      <div class="modal-head"><h2>${esc(title)}</h2><button type="button" data-close aria-label="Fermer">×</button></div>
+      <div class="modal-body">${bodyHtml}</div>
+      ${footHtml ? `<div class="modal-foot">${footHtml}</div>` : ''}`;
+    $modal.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => $modal.close()));
+    if (!$modal.open) $modal.showModal();
+    return $modal;
+  }
+
+  // ---------------- Icônes ----------------
+  const ICON_BELL =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
+
+  // ---------------- Connexion ----------------
+  function renderLogin(message) {
+    $app.className = '';
+    $app.innerHTML = `
+      <div class="login-page">
+        <div class="login-card">
+          <div class="login-head">
+            <img src="/img/logo" alt="AEROCLIM – Installation, maintenance, SAV">
+            <p>Espace congés</p>
+          </div>
+          <form id="login-form" autocomplete="on">
+            ${message ? `<div class="alert info">${esc(message)}</div>` : ''}
+            <div id="login-error"></div>
+            <div class="field">
+              <label for="username">Identifiant</label>
+              <input id="username" name="username" placeholder="prenom.nom" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+            </div>
+            <div class="field">
+              <label for="password">Mot de passe</label>
+              <input id="password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <button class="btn block" type="submit">Se connecter</button>
+            <p class="hint">Identifiant oublié ou mot de passe perdu ?<br>Contactez Elodie Cordonnier ou Marco Morera.</p>
+          </form>
+        </div>
+      </div>`;
+    const form = document.getElementById('login-form');
+    form.username.focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try {
+        await api('/login', { method: 'POST', body: formData(form) });
+        await boot();
+      } catch (err) {
+        document.getElementById('login-error').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function renderForcedPasswordChange() {
+    $app.className = '';
+    $app.innerHTML = `
+      <div class="login-page">
+        <div class="login-card">
+          <div class="login-head">
+            <img src="/img/logo" alt="AEROCLIM">
+            <p>Bienvenue ${esc(state.me.user.first_name)} !</p>
+          </div>
+          <form id="pwd-form">
+            <div class="alert info">Pour votre première connexion, choisissez un mot de passe personnel (au moins 8 caractères, avec une lettre et un chiffre).</div>
+            <div id="pwd-error"></div>
+            ${passwordFields()}
+            <button class="btn block" type="submit">Enregistrer mon mot de passe</button>
+            <p class="hint"><a href="#" id="logout-link">Se déconnecter</a></p>
+          </form>
+        </div>
+      </div>`;
+    document.getElementById('logout-link').addEventListener('click', (e) => {
+      e.preventDefault();
+      logout();
+    });
+    bindPasswordForm(document.getElementById('pwd-form'), document.getElementById('pwd-error'), boot);
+  }
+
+  function passwordFields() {
+    return `
+      <div class="field"><label for="pw-current">Mot de passe actuel</label><input id="pw-current" name="current" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="pw-new">Nouveau mot de passe</label><input id="pw-new" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="pw-confirm">Confirmer le nouveau mot de passe</label><input id="pw-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required></div>`;
+  }
+
+  function bindPasswordForm(form, errorBox, onDone) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const data = formData(form);
+      if (data.password !== data.confirm) {
+        errorBox.innerHTML = '<div class="alert error">Les deux mots de passe ne correspondent pas.</div>';
+        return;
+      }
+      try {
+        await api('/me/password', { method: 'POST', body: data });
+        toast('Mot de passe modifié.');
+        form.reset();
+        errorBox.innerHTML = '';
+        onDone?.();
+      } catch (err) {
+        errorBox.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  async function logout() {
+    try {
+      await api('/logout', { method: 'POST' });
+    } catch {
+      /* ignore */
+    }
+    state.me = null;
+    location.hash = '';
+    renderLogin('Vous êtes déconnecté.');
+  }
+
+  // ---------------- Structure de page ----------------
+  const NAV = [
+    { hash: '#/', label: 'Accueil' },
+    { hash: '#/nouvelle-demande', label: 'Nouvelle demande' },
+    { hash: '#/mes-demandes', label: 'Mes demandes' },
+    { hash: '#/planning', label: 'Planning' },
+  ];
+  const ADMIN_NAV = [
+    { hash: '#/admin/demandes', label: 'Validation', badge: () => state.me.pendingToReview },
+    { hash: '#/admin/salaries', label: 'Salariés' },
+  ];
+
+  function renderShell() {
+    const u = state.me.user;
+    const current = location.hash || '#/';
+    const link = (n, admin = false) => {
+      const active = current === n.hash || (n.hash !== '#/' && current.startsWith(n.hash));
+      const count = n.badge?.();
+      return `<a href="${n.hash}" class="${active ? 'active' : ''} ${admin ? 'admin-link' : ''}">${esc(n.label)}${count ? `<span class="badge-count">${count}</span>` : ''}</a>`;
+    };
+    $app.className = '';
+    $app.innerHTML = `
+      <header class="topbar">
+        <div class="topbar-inner">
+          <a class="brand" href="#/"><img src="/img/logo" alt="AEROCLIM"><span>Congés</span></a>
+          <nav>${NAV.map((n) => link(n)).join('')}${u.role === 'admin' ? ADMIN_NAV.map((n) => link(n, true)).join('') : ''}</nav>
+          <div class="user-area">
+            <button class="icon-btn" id="btn-notif" title="Notifications" aria-label="Notifications">${ICON_BELL}${state.me.unread ? `<span class="dot">${state.me.unread}</span>` : ''}</button>
+            <button class="user-menu-btn" id="btn-user"><span class="avatar">${esc(initials(u))}</span><span class="name">${esc(u.first_name)} ${esc(u.last_name)}</span></button>
+          </div>
+        </div>
+      </header>
+      <div id="dropdown-host"></div>
+      <main id="main"><div class="spinner" style="margin:60px auto"></div></main>
+      <footer class="app-footer">AEROCLIM · Installation · Maintenance · SAV — Gestion des congés</footer>`;
+    document.getElementById('btn-notif').addEventListener('click', toggleNotifications);
+    document.getElementById('btn-user').addEventListener('click', toggleUserMenu);
+  }
+
+  function closeDropdown() {
+    document.getElementById('dropdown-host').innerHTML = '';
+    document.removeEventListener('click', outsideClick, true);
+  }
+  function outsideClick(e) {
+    if (!e.target.closest('.dropdown') && !e.target.closest('#btn-notif') && !e.target.closest('#btn-user')) closeDropdown();
+  }
+  function showDropdown(html) {
+    const host = document.getElementById('dropdown-host');
+    host.innerHTML = `<div class="dropdown">${html}</div>`;
+    setTimeout(() => document.addEventListener('click', outsideClick, true));
+    return host.firstElementChild;
+  }
+
+  async function toggleNotifications() {
+    const host = document.getElementById('dropdown-host');
+    if (host.querySelector('.notif')) return closeDropdown();
+    const list = await api('/notifications');
+    const el = showDropdown(`
+      <div class="notif">
+        <header>Notifications ${list.some((n) => !n.is_read) ? '<button class="btn ghost small" id="read-all">Tout marquer comme lu</button>' : ''}</header>
+        <div class="list">${
+          list.length
+            ? list
+                .map(
+                  (n) => `<div class="item ${n.is_read ? '' : 'unread'}">${esc(n.message)}<time>${frDateTime(n.created_at)}</time></div>`
+                )
+                .join('')
+            : '<div class="empty">Aucune notification.</div>'
+        }</div>
+      </div>`);
+    el.querySelector('#read-all')?.addEventListener('click', async () => {
+      await api('/notifications/read-all', { method: 'POST' });
+      state.me.unread = 0;
+      closeDropdown();
+      document.querySelector('#btn-notif .dot')?.remove();
+    });
+  }
+
+  function toggleUserMenu() {
+    const host = document.getElementById('dropdown-host');
+    if (host.querySelector('.menu')) return closeDropdown();
+    const u = state.me.user;
+    const el = showDropdown(`
+      <header><div>${esc(u.first_name)} ${esc(u.last_name)}<div class="muted small">${esc(u.username)}${u.role === 'admin' ? ' · Administrateur' : ''}</div></div></header>
+      <div class="menu">
+        <a href="#/profil">Mon profil et mot de passe</a>
+        <button id="logout-btn">Se déconnecter</button>
+      </div>`);
+    el.querySelector('a').addEventListener('click', closeDropdown);
+    el.querySelector('#logout-btn').addEventListener('click', logout);
+  }
+
+  // ---------------- Pages salarié ----------------
+  function balanceCard(cls, title, value, rows, note) {
+    return `
+      <div class="balance ${cls}">
+        <div class="title">${esc(title)}</div>
+        <div class="value ${value < 0 ? 'negative' : ''}">${fmtDays(value)} <small>jour${Math.abs(value) > 1 ? 's' : ''}</small></div>
+        ${note ? `<div class="muted small">${esc(note)}</div>` : ''}
+        <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      </div>`;
+  }
+
+  function balanceCards(b) {
+    const c = b.cpCurrent;
+    const n = b.cpNext;
+    const r = b.rtt;
+    return `
+      <div class="grid grid-3">
+        ${balanceCard('cp', 'Congés payés à prendre', c.remaining, [
+          ['Acquis', fmtDays(c.acquired)],
+          ...(c.adjustments ? [['Corrections', fmtDays(c.adjustments)]] : []),
+          ['Pris', fmtDays(c.taken)],
+          ['En attente de validation', fmtDays(c.pending)],
+        ], `À poser ${c.label.toLowerCase()}`)}
+        ${balanceCard('next', 'CP en cours d\'acquisition', n.acquired + n.adjustments - n.taken, [
+          ['Acquis à ce jour', fmtDays(n.acquired)],
+          ['Prévu au 31/05', fmtDays(n.acquiredProjected)],
+          ...(n.adjustments ? [['Corrections', fmtDays(n.adjustments)]] : []),
+          ['Déjà posés par anticipation', fmtDays(n.taken + n.pending)],
+        ], `Utilisables à partir du 01/06/${n.leaveYear}`)}
+        ${balanceCard('rtt', 'RTT', r.remaining, [
+          ['Droits ' + r.year, fmtDays(r.acquired)],
+          ...(r.adjustments ? [['Corrections', fmtDays(r.adjustments)]] : []),
+          ['Pris', fmtDays(r.taken)],
+          ['En attente de validation', fmtDays(r.pending)],
+        ], r.label)}
+      </div>`;
+  }
+
+  async function pageDashboard(main) {
+    const [me, requests] = await Promise.all([api('/me'), api('/requests/mine')]);
+    state.me = { ...state.me, ...me };
+    const today = isoToday();
+    const upcoming = requests.filter((r) => ['approved', 'pending'].includes(r.status) && r.end_date >= today).sort((a, b) => a.start_date.localeCompare(b.start_date));
+    main.innerHTML = `
+      <div class="page-head">
+        <div><h1>Bonjour ${esc(me.user.first_name)}</h1><div class="muted">${esc(frDateLong(today))}</div></div>
+        <div class="actions"><a class="btn" href="#/nouvelle-demande">+ Nouvelle demande</a></div>
+      </div>
+      ${me.user.role === 'admin' && me.pendingToReview ? `<div class="alert warning"><strong>${me.pendingToReview} demande(s)</strong> en attente de votre validation. <a href="#/admin/demandes">Les traiter</a></div>` : ''}
+      ${balanceCards(me.balances)}
+      <div class="card" style="margin-top:20px">
+        <h2>Mes prochaines absences</h2>
+        ${
+          upcoming.length
+            ? `<div class="table-wrap"><table class="responsive"><thead><tr><th>Type</th><th>Période</th><th>Jours</th><th>Statut</th></tr></thead><tbody>
+              ${upcoming.map((r) => `<tr><td data-label="Type">${typeChip(r.type)}</td><td data-label="Période">${periodText(r)}</td><td class="num" data-label="Jours">${fmtDays(r.days)}</td><td data-label="Statut">${statusBadge(r.status)}</td></tr>`).join('')}
+              </tbody></table></div>`
+            : '<div class="empty"><strong>Aucune absence prévue</strong>Pensez à poser vos congés !</div>'
+        }
+      </div>
+      <div class="alert info small">Les congés payés s'acquièrent à raison de ${fmtDays(me.user.cp_days_per_year / 12)} jour(s) ouvré(s) par mois travaillé, du 1<sup>er</sup> juin au 31 mai. Les jours sont décomptés en jours ouvrés (du lundi au vendredi, hors jours fériés).</div>`;
+  }
+
+  async function pageNewRequest(main, { forUser } = {}) {
+    const isAdminEntry = Boolean(forUser);
+    const today = isoToday();
+    const html = `
+      <form id="req-form">
+        <div id="req-error"></div>
+        <div class="field">
+          <label for="type">Type d'absence</label>
+          <select id="type" name="type" required>
+            ${state.types.map((t) => `<option value="${esc(t.code)}">${esc(t.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="start_date">Du</label>
+            <input type="date" id="start_date" name="start_date" value="${today}" required>
+          </div>
+          <div class="field">
+            <label for="end_date">Au (inclus)</label>
+            <input type="date" id="end_date" name="end_date" value="${today}" required>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Premier jour</label>
+            <div class="segmented">
+              <label><input type="radio" name="start_period" value="full" checked>Journée entière</label>
+              <label><input type="radio" name="start_period" value="pm">À partir de l'après-midi</label>
+            </div>
+          </div>
+          <div class="field">
+            <label>Dernier jour</label>
+            <div class="segmented">
+              <label><input type="radio" name="end_period" value="full" checked>Journée entière</label>
+              <label><input type="radio" name="end_period" value="am">Matin seulement</label>
+            </div>
+          </div>
+        </div>
+        <div id="preview"></div>
+        <div class="field">
+          <label for="comment">Commentaire <span class="muted">(facultatif)</span></label>
+          <textarea id="comment" name="comment" maxlength="500" placeholder="Précision pour les administrateurs…"></textarea>
+        </div>
+        <button class="btn ${isAdminEntry ? 'secondary' : ''} block" type="submit" id="req-submit">${isAdminEntry ? "Enregistrer l'absence (acceptée d'office)" : 'Envoyer ma demande'}</button>
+      </form>`;
+
+    if (isAdminEntry) {
+      openModal(`Saisir une absence – ${forUser.first_name} ${forUser.last_name}`, html);
+    } else {
+      main.innerHTML = `
+        <div class="page-head"><h1>Nouvelle demande</h1></div>
+        <div class="grid grid-2">
+          <div class="card">${html}</div>
+          <div>${balanceCards(state.me.balances).replace('grid-3', 'grid-3" style="grid-template-columns:1fr')}</div>
+        </div>`;
+    }
+    const root = isAdminEntry ? $modal : main;
+    const form = root.querySelector('#req-form');
+    const preview = root.querySelector('#preview');
+    const submit = root.querySelector('#req-submit');
+    let timer;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const data = formData(form);
+        if (data.end_date < data.start_date) {
+          form.end_date.value = data.start_date;
+          data.end_date = data.start_date;
+        }
+        form.end_date.min = data.start_date;
+        try {
+          const p = await api('/requests/preview', { method: 'POST', body: { ...data, user_id: forUser?.id } });
+          preview.innerHTML = `
+            <div class="preview-box"><div class="days">${fmtDays(p.days)}</div><div>jour${p.days > 1 ? 's' : ''} ouvré${p.days > 1 ? 's' : ''} décompté${p.days > 1 ? 's' : ''}${p.available ? `<div class="small" style="color:#ccc">Disponible : ${fmtDays(p.available.available)} j (${esc(p.available.label)})</div>` : ''}</div></div>
+            ${p.warnings.map((w) => `<div class="alert ${p.blocking ? 'error' : 'warning'}">${esc(w)}</div>`).join('')}`;
+          submit.disabled = p.blocking;
+        } catch (err) {
+          preview.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+          submit.disabled = true;
+        }
+      }, 150);
+    };
+    form.addEventListener('input', refresh);
+    form.addEventListener('change', refresh);
+    refresh();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      submit.disabled = true;
+      try {
+        if (isAdminEntry) {
+          await api('/admin/requests', { method: 'POST', body: { ...formData(form), user_id: forUser.id } });
+          $modal.close();
+          toast('Absence enregistrée.');
+          route();
+        } else {
+          await api('/requests', { method: 'POST', body: formData(form) });
+          toast('Demande envoyée aux administrateurs.');
+          location.hash = '#/mes-demandes';
+        }
+      } catch (err) {
+        root.querySelector('#req-error').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+        submit.disabled = false;
+      }
+    });
+  }
+
+  async function pageMyRequests(main) {
+    const rows = await api('/requests/mine');
+    const today = isoToday();
+    main.innerHTML = `
+      <div class="page-head"><h1>Mes demandes</h1><div class="actions"><a class="btn" href="#/nouvelle-demande">+ Nouvelle demande</a></div></div>
+      <div class="card">
+        ${
+          rows.length
+            ? `<div class="table-wrap"><table class="responsive">
+              <thead><tr><th>Type</th><th>Période</th><th>Jours</th><th>Statut</th><th>Commentaires</th><th></th></tr></thead>
+              <tbody>${rows
+                .map((r) => {
+                  const canCancel = r.status === 'pending' || (r.status === 'approved' && r.start_date > today);
+                  return `<tr>
+                    <td data-label="Type">${typeChip(r.type)}</td>
+                    <td data-label="Période">${periodText(r)}<div class="muted small">Demandée le ${frDateTime(r.created_at)}</div></td>
+                    <td class="num" data-label="Jours">${fmtDays(r.days)}</td>
+                    <td data-label="Statut">${statusBadge(r.status)}${r.decided_by_first ? `<div class="muted small">par ${esc(r.decided_by_first)} ${esc(r.decided_by_last)}</div>` : ''}</td>
+                    <td data-label="Commentaires">${r.comment ? `<div>${esc(r.comment)}</div>` : ''}${r.admin_comment ? `<div class="small"><strong>Admin :</strong> ${esc(r.admin_comment)}</div>` : ''}</td>
+                    <td>${canCancel ? `<button class="btn ghost small" data-cancel="${r.id}">Annuler</button>` : ''}</td>
+                  </tr>`;
+                })
+                .join('')}</tbody></table></div>`
+            : '<div class="empty"><strong>Aucune demande pour le moment</strong><a href="#/nouvelle-demande">Faire une demande</a></div>'
+        }
+      </div>`;
+    main.querySelectorAll('[data-cancel]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (!confirm('Annuler cette demande ?')) return;
+        try {
+          await api(`/requests/${btn.dataset.cancel}/cancel`, { method: 'POST' });
+          toast('Demande annulée.');
+          route();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      })
+    );
+  }
+
+  // ---------------- Planning ----------------
+  async function pagePlanning(main) {
+    if (!state.planningMonth) state.planningMonth = isoToday().slice(0, 7);
+    const [y, m] = state.planningMonth.split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const from = `${state.planningMonth}-01`;
+    const to = `${state.planningMonth}-${String(daysInMonth).padStart(2, '0')}`;
+    const data = await api(`/calendar?from=${from}&to=${to}`);
+    const today = isoToday();
+    const isAdmin = state.me.user.role === 'admin';
+    const holidays = Object.fromEntries(data.holidays.map((h) => [h.date, h.label]));
+    const days = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const date = `${state.planningMonth}-${String(d).padStart(2, '0')}`;
+      const dow = new Date(date + 'T12:00:00').getDay();
+      days.push({ date, d, dow, weekend: dow === 0 || dow === 6, holiday: holidays[date] });
+    }
+    const dowLetters = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
+    const byUser = {};
+    for (const ev of data.events) (byUser[ev.user_id] ||= []).push(ev);
+    const colorOf = (type) => (type === 'absence' ? '#111111' : state.typeMap[type]?.color || '#555');
+
+    const cellFor = (userId, day) => {
+      const evs = (byUser[userId] || []).filter((e) => e.start_date <= day.date && e.end_date >= day.date);
+      if (!evs.length || day.weekend || day.holiday) return '';
+      const ev = evs[0];
+      let part = 'full';
+      if (ev.start_date === day.date && ev.start_period === 'pm') part = 'pm';
+      if (ev.end_date === day.date && ev.end_period === 'am') part = part === 'pm' ? 'full' : 'am';
+      const label = ev.type === 'absence' ? 'Absent' : state.typeMap[ev.type]?.label || 'Absence';
+      const title = `${ev.first_name} ${ev.last_name} – ${label}${ev.status === 'pending' ? ' (en attente)' : ''}${part === 'am' ? ' – matin' : part === 'pm' ? ' – après-midi' : ''}`;
+      return `<span class="cell ${part} ${ev.status === 'pending' ? 'pending' : ''}" style="--c:${esc(colorOf(ev.type))}" title="${esc(title)}"></span>`;
+    };
+
+    const onlyAbsent = main.dataset.onlyAbsent === '1';
+    const users = onlyAbsent ? data.users.filter((u) => byUser[u.id]) : data.users;
+    const monthLabel = new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const absentToday = data.events.filter((e) => e.status === 'approved' && e.start_date <= today && e.end_date >= today);
+
+    main.innerHTML = `
+      <div class="page-head"><h1>Planning des absences</h1></div>
+      ${
+        today.slice(0, 7) === state.planningMonth
+          ? `<div class="alert info"><strong>Absents aujourd'hui :</strong> ${absentToday.length ? absentToday.map((e) => esc(`${e.first_name} ${e.last_name}`)).join(', ') : 'personne'}</div>`
+          : ''
+      }
+      <div class="card">
+        <div class="planning-toolbar">
+          <button class="btn ghost small" data-move="-1" aria-label="Mois précédent">◀</button>
+          <div class="month">${esc(monthLabel)}</div>
+          <button class="btn ghost small" data-move="1" aria-label="Mois suivant">▶</button>
+          <button class="btn ghost small" data-move="0">Aujourd'hui</button>
+          <label class="checkbox small" style="margin-left:auto"><input type="checkbox" id="only-absent" ${onlyAbsent ? 'checked' : ''}> Afficher seulement les absents</label>
+        </div>
+        <div class="planning">
+          <table>
+            <thead><tr><th class="name-col">Salarié</th>${days
+              .map(
+                (d) =>
+                  `<th class="${d.weekend ? 'weekend' : ''} ${d.holiday ? 'holiday' : ''} ${d.date === today ? 'today' : ''}" title="${esc(d.holiday || '')}">${dowLetters[d.dow]}<br>${d.d}</th>`
+              )
+              .join('')}</tr></thead>
+            <tbody>${
+              users.length
+                ? users
+                    .map(
+                      (u) =>
+                        `<tr class="${u.id === state.me.user.id ? 'me' : ''}"><td class="name-col">${esc(u.last_name)} ${esc(u.first_name)}</td>${days
+                          .map((d) => `<td class="${d.weekend ? 'weekend' : ''} ${d.holiday ? 'holiday' : ''}">${cellFor(u.id, d)}</td>`)
+                          .join('')}</tr>`
+                    )
+                    .join('')
+                : `<tr><td class="name-col" colspan="${days.length + 1}">Aucune absence ce mois-ci.</td></tr>`
+            }</tbody>
+          </table>
+        </div>
+        <div class="legend">
+          ${isAdmin ? state.types.map((t) => `<span><i style="--c:${esc(t.color)}"></i>${esc(t.label)}</span>`).join('') : `<span><i style="--c:#111"></i>Absent</span><span><i style="--c:${esc(state.typeMap.cp.color)}"></i>Mes congés payés</span><span><i style="--c:${esc(state.typeMap.rtt.color)}"></i>Mes RTT</span>`}
+          <span><i style="--c:#bbb;opacity:.5;outline:2px dashed #888;outline-offset:-3px"></i>En attente de validation</span>
+          <span><i style="--c:#fff5c2"></i>Jour férié</span>
+        </div>
+        ${data.holidays.length ? `<div class="muted small" style="margin-top:8px">Jours fériés : ${data.holidays.map((h) => `${esc(h.label)} (${frDate(h.date)})`).join(', ')}</div>` : ''}
+      </div>`;
+    main.querySelectorAll('[data-move]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const delta = Number(b.dataset.move);
+        if (delta === 0) state.planningMonth = isoToday().slice(0, 7);
+        else {
+          const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+          state.planningMonth = d.toISOString().slice(0, 7);
+        }
+        pagePlanning(main);
+      })
+    );
+    main.querySelector('#only-absent').addEventListener('change', (e) => {
+      main.dataset.onlyAbsent = e.target.checked ? '1' : '0';
+      pagePlanning(main);
+    });
+  }
+
+  // ---------------- Profil ----------------
+  async function pageProfile(main) {
+    const u = state.me.user;
+    main.innerHTML = `
+      <div class="page-head"><h1>Mon profil</h1></div>
+      <div class="grid grid-2">
+        <div class="card">
+          <h2>Mes informations</h2>
+          <p><strong>${esc(u.first_name)} ${esc(u.last_name)}</strong><br><span class="muted">Identifiant : ${esc(u.username)}</span>${u.role === 'admin' ? '<br><span class="badge admin">Administrateur</span>' : ''}</p>
+          <form id="email-form">
+            <div id="email-msg"></div>
+            <div class="field">
+              <label for="email">Adresse e-mail</label>
+              <input id="email" name="email" type="email" value="${esc(u.email || '')}" placeholder="pour recevoir les notifications">
+              <div class="help">Facultatif : vous recevrez un e-mail lorsque vos demandes sont traitées.</div>
+            </div>
+            <button class="btn secondary" type="submit">Enregistrer</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Changer mon mot de passe</h2>
+          <form id="pwd-form"><div id="pwd-error"></div>${passwordFields()}<button class="btn" type="submit">Modifier le mot de passe</button></form>
+        </div>
+      </div>`;
+    bindPasswordForm(main.querySelector('#pwd-form'), main.querySelector('#pwd-error'));
+    main.querySelector('#email-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api('/me', { method: 'PATCH', body: formData(e.target) });
+        state.me.user = res.user;
+        main.querySelector('#email-msg').innerHTML = '<div class="alert success">Adresse enregistrée.</div>';
+      } catch (err) {
+        main.querySelector('#email-msg').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  // ---------------- Administration : validation ----------------
+  async function pageAdminRequests(main) {
+    const f = state.adminFilters;
+    const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+    const [pending, rows, users] = await Promise.all([
+      api('/admin/requests?status=pending'),
+      api(`/admin/requests${params ? '?' + params : ''}`),
+      api('/admin/users'),
+    ]);
+    const myId = state.me.user.id;
+    state.me.pendingToReview = pending.filter((r) => r.user_id !== myId).length;
+    const thisYear = Number(isoToday().slice(0, 4));
+    const years = [thisYear + 1, thisYear, thisYear - 1, thisYear - 2];
+
+    main.innerHTML = `
+      <div class="page-head">
+        <h1>Validation des congés</h1>
+        <div class="actions">
+          <select id="export-year" style="width:auto">${years.map((yy) => `<option ${yy === thisYear ? 'selected' : ''}>${yy}</option>`).join('')}</select>
+          <button class="btn secondary" id="export-btn">Exporter (Excel / CSV)</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Demandes en attente <span class="badge pending">${pending.length}</span></h2>
+        ${
+          pending.length
+            ? pending
+                .map(
+                  (r) => `
+            <div class="request-card" data-id="${r.id}">
+              <div class="head">
+                <div>
+                  <div class="who">${esc(r.first_name)} ${esc(r.last_name)}</div>
+                  <div class="meta">${typeChip(r.type)} · ${periodText(r)} · <strong>${plural(r.days, 'jour')}</strong></div>
+                  <div class="meta">Demandée le ${frDateTime(r.created_at)}</div>
+                </div>
+                ${statusBadge(r.status)}
+              </div>
+              ${r.comment ? `<div class="comment">« ${esc(r.comment)} »</div>` : ''}
+              ${(r.warnings || []).map((w) => `<div class="alert warning small" style="margin:10px 0 0">${esc(w)}</div>`).join('')}
+              ${r.others_absent?.length ? `<div class="alert info small" style="margin:10px 0 0">Déjà absents sur cette période : ${esc(r.others_absent.join(', '))}</div>` : ''}
+              ${
+                r.user_id === myId
+                  ? '<div class="muted small" style="margin-top:10px">Votre propre demande doit être validée par l\'autre administrateur.</div>'
+                  : `<div class="actions">
+                      <input type="text" placeholder="Commentaire (obligatoire en cas de refus)" maxlength="500" data-comment>
+                      <button class="btn success small" data-decide="approved">Accepter</button>
+                      <button class="btn small" data-decide="refused">Refuser</button>
+                    </div>`
+              }
+            </div>`
+                )
+                .join('')
+            : '<div class="empty"><strong>Aucune demande en attente</strong>Tout est à jour.</div>'
+        }
+      </div>
+      <div class="card">
+        <h2>Historique des demandes</h2>
+        <form class="filters" id="filters">
+          <select name="status"><option value="">Tous les statuts</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <select name="user_id"><option value="">Tous les salariés</option>${users.map((u) => `<option value="${u.id}" ${String(f.user_id) === String(u.id) ? 'selected' : ''}>${esc(u.last_name)} ${esc(u.first_name)}</option>`).join('')}</select>
+          <select name="year"><option value="">Toutes les années</option>${years.map((yy) => `<option ${String(f.year) === String(yy) ? 'selected' : ''}>${yy}</option>`).join('')}</select>
+        </form>
+        ${
+          rows.length
+            ? `<div class="table-wrap"><table class="responsive">
+            <thead><tr><th>Salarié</th><th>Type</th><th>Période</th><th>Jours</th><th>Statut</th><th>Commentaires</th><th></th></tr></thead>
+            <tbody>${rows
+              .map(
+                (r) => `<tr>
+                  <td data-label="Salarié"><strong>${esc(r.last_name)}</strong> ${esc(r.first_name)}</td>
+                  <td data-label="Type">${typeChip(r.type)}</td>
+                  <td data-label="Période">${periodText(r)}</td>
+                  <td class="num" data-label="Jours">${fmtDays(r.days)}</td>
+                  <td data-label="Statut">${statusBadge(r.status)}${r.decided_by_first ? `<div class="muted small">${esc(r.decided_by_first)} ${esc(r.decided_by_last)}</div>` : ''}</td>
+                  <td data-label="Commentaires" class="small">${r.comment ? esc(r.comment) : ''}${r.admin_comment ? `<div><strong>Admin :</strong> ${esc(r.admin_comment)}</div>` : ''}</td>
+                  <td>${r.status === 'approved' && r.user_id !== myId ? `<button class="btn ghost small" data-admin-cancel="${r.id}">Annuler</button>` : ''}</td>
+                </tr>`
+              )
+              .join('')}</tbody></table></div>`
+            : '<div class="empty">Aucune demande ne correspond aux filtres.</div>'
+        }
+      </div>`;
+
+    main.querySelectorAll('[data-decide]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const card = btn.closest('.request-card');
+        const comment = card.querySelector('[data-comment]').value;
+        if (btn.dataset.decide === 'refused' && !comment.trim()) {
+          toast('Indiquez le motif du refus dans le champ commentaire.', 'error');
+          card.querySelector('[data-comment]').focus();
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await api(`/admin/requests/${card.dataset.id}/decide`, { method: 'POST', body: { decision: btn.dataset.decide, comment } });
+          toast(btn.dataset.decide === 'approved' ? 'Demande acceptée.' : 'Demande refusée.');
+          route();
+        } catch (err) {
+          toast(err.message, 'error');
+          btn.disabled = false;
+        }
+      })
+    );
+    main.querySelectorAll('[data-admin-cancel]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const comment = prompt("Motif de l'annulation (visible par le salarié) :");
+        if (comment === null) return;
+        try {
+          await api(`/admin/requests/${btn.dataset.adminCancel}/decide`, { method: 'POST', body: { decision: 'cancelled', comment } });
+          toast('Absence annulée.');
+          route();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      })
+    );
+    main.querySelector('#filters').addEventListener('change', (e) => {
+      state.adminFilters = formData(e.currentTarget);
+      pageAdminRequests(main);
+    });
+    main.querySelector('#export-btn').addEventListener('click', () => {
+      window.location.href = `/api/admin/export.csv?year=${main.querySelector('#export-year').value}`;
+    });
+  }
+
+  // ---------------- Administration : salariés ----------------
+  async function pageAdminUsers(main) {
+    const users = await api('/admin/users');
+    const search = main.dataset.search || '';
+    const filtered = users.filter((u) => `${u.last_name} ${u.first_name} ${u.username}`.toLowerCase().includes(search.toLowerCase()));
+    main.innerHTML = `
+      <div class="page-head">
+        <h1>Salariés <span class="muted" style="font-size:1rem">(${users.filter((u) => u.active).length} actifs)</span></h1>
+        <div class="actions"><button class="btn" id="add-user">+ Ajouter un salarié</button></div>
+      </div>
+      <div class="card">
+        <div class="filters"><input type="search" id="search" placeholder="Rechercher un salarié…" value="${esc(search)}" style="min-width:260px"></div>
+        <div class="table-wrap"><table class="responsive">
+          <thead><tr><th>Salarié</th><th>Identifiant</th><th>CP à prendre</th><th>CP en acquisition</th><th>RTT</th><th>En attente</th><th></th></tr></thead>
+          <tbody>${filtered
+            .map((u) => {
+              const b = u.balances;
+              const pend = b.cpCurrent.pending + b.cpNext.pending + b.rtt.pending;
+              return `<tr class="${u.active ? '' : 'inactive'}">
+                <td data-label="Salarié"><strong>${esc(u.last_name)}</strong> ${esc(u.first_name)} ${u.role === 'admin' ? '<span class="badge admin">Admin</span>' : ''}${u.active ? '' : ' <span class="badge cancelled">Désactivé</span>'}${u.must_change_password ? '<div class="muted small">Jamais connecté / mot de passe provisoire</div>' : ''}</td>
+                <td data-label="Identifiant"><code>${esc(u.username)}</code></td>
+                <td class="num" data-label="CP à prendre">${fmtDays(b.cpCurrent.remaining)}</td>
+                <td class="num" data-label="CP en acquisition">${fmtDays(b.cpNext.acquired + b.cpNext.adjustments - b.cpNext.taken)}</td>
+                <td class="num" data-label="RTT">${fmtDays(b.rtt.remaining)}</td>
+                <td class="num" data-label="En attente">${pend ? fmtDays(pend) : '–'}</td>
+                <td style="white-space:nowrap"><button class="btn ghost small" data-edit="${u.id}">Gérer</button></td>
+              </tr>`;
+            })
+            .join('')}</tbody>
+        </table></div>
+      </div>`;
+    const searchInput = main.querySelector('#search');
+    searchInput.addEventListener('input', () => {
+      main.dataset.search = searchInput.value;
+      clearTimeout(main._t);
+      main._t = setTimeout(async () => {
+        await pageAdminUsers(main);
+        const s = main.querySelector('#search');
+        s.focus();
+        s.setSelectionRange(s.value.length, s.value.length);
+      }, 200);
+    });
+    main.querySelector('#add-user').addEventListener('click', () => userForm(null, main));
+    main.querySelectorAll('[data-edit]').forEach((b) =>
+      b.addEventListener('click', () => userPanel(users.find((u) => u.id === Number(b.dataset.edit)), main))
+    );
+  }
+
+  function userFormFields(u) {
+    return `
+      <div class="row">
+        <div class="field"><label for="f-last">Nom</label><input id="f-last" name="last_name" value="${esc(u?.last_name || '')}" required></div>
+        <div class="field"><label for="f-first">Prénom</label><input id="f-first" name="first_name" value="${esc(u?.first_name || '')}" required></div>
+      </div>
+      ${u ? '' : '<div class="field"><label for="f-username">Identifiant</label><input id="f-username" name="username" placeholder="automatique : prenom.nom"><div class="help">Laisser vide pour générer prenom.nom automatiquement.</div></div>'}
+      <div class="field"><label for="f-email">E-mail</label><input id="f-email" name="email" type="email" value="${esc(u?.email || '')}" placeholder="facultatif – pour les notifications"></div>
+      <div class="row">
+        <div class="field"><label for="f-hire">Date d'entrée</label><input id="f-hire" name="hire_date" type="date" value="${esc(u?.hire_date || '')}"><div class="help">Sert au calcul au prorata des CP la 1<sup>re</sup> année.</div></div>
+        <div class="field"><label for="f-role">Rôle</label><select id="f-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>Administrateur</option></select></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="f-cp">Congés payés par an (jours ouvrés)</label><input id="f-cp" name="cp_days_per_year" type="number" step="0.5" min="0" max="60" value="${esc(u?.cp_days_per_year ?? 25)}"></div>
+        <div class="field"><label for="f-rtt">RTT par an</label><input id="f-rtt" name="rtt_days_per_year" type="number" step="0.5" min="0" max="60" value="${esc(u?.rtt_days_per_year ?? 0)}"></div>
+      </div>
+      ${u ? `<label class="checkbox"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Compte actif</label>` : ''}`;
+  }
+
+  function showPassword(username, password, title) {
+    openModal(
+      title,
+      `<p>Communiquez ces informations au salarié. Il devra choisir un nouveau mot de passe à sa première connexion.</p>
+       <p><strong>Identifiant :</strong> <code>${esc(username)}</code></p>
+       <div class="password-reveal">${esc(password)}</div>
+       <p class="muted small">Ce mot de passe ne sera plus affiché ensuite.</p>`,
+      '<button class="btn" data-close>J\'ai noté</button>'
+    );
+  }
+
+  function userForm(u, main) {
+    openModal(
+      u ? `Modifier – ${u.first_name} ${u.last_name}` : 'Ajouter un salarié',
+      `<form id="user-form"><div id="user-error"></div>${userFormFields(u)}<div style="margin-top:16px"><button class="btn block" type="submit">${u ? 'Enregistrer' : 'Créer le compte'}</button></div></form>`
+    );
+    const form = $modal.querySelector('#user-form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const data = formData(form);
+      if (u) data.active = form.active.checked;
+      try {
+        if (u) {
+          await api(`/admin/users/${u.id}`, { method: 'PUT', body: data });
+          $modal.close();
+          toast('Salarié mis à jour.');
+        } else {
+          const res = await api('/admin/users', { method: 'POST', body: data });
+          showPassword(res.user.username, res.temporaryPassword, 'Compte créé');
+        }
+        pageAdminUsers(main);
+      } catch (err) {
+        form.querySelector('#user-error').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  async function userPanel(u, main) {
+    const adjustments = await api(`/admin/users/${u.id}/adjustments`);
+    const b = u.balances;
+    const cpPeriods = [b.cpCurrent.leaveYear - 1, b.cpNext.leaveYear - 1];
+    openModal(
+      `${u.first_name} ${u.last_name}`,
+      `
+      <div class="filters">
+        <button class="btn secondary small" id="u-edit">Modifier la fiche</button>
+        <button class="btn yellow small" id="u-absence">Saisir une absence</button>
+        <button class="btn ghost small" id="u-reset">Réinitialiser le mot de passe</button>
+        <button class="btn ghost small" id="u-history">Voir ses demandes</button>
+      </div>
+      <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0 0 14px">
+        <dt class="muted">Identifiant</dt><dd style="margin:0"><code>${esc(u.username)}</code></dd>
+        <dt class="muted">E-mail</dt><dd style="margin:0">${esc(u.email || '—')}</dd>
+        <dt class="muted">Entrée</dt><dd style="margin:0">${u.hire_date ? frDate(u.hire_date) : 'non renseignée'}</dd>
+        <dt class="muted">Droits</dt><dd style="margin:0">${fmtDays(u.cp_days_per_year)} j CP / an · ${fmtDays(u.rtt_days_per_year)} j RTT / an</dd>
+        <dt class="muted">CP à prendre</dt><dd style="margin:0"><strong>${fmtDays(b.cpCurrent.remaining)} j</strong> (${esc(b.cpCurrent.label.toLowerCase())})</dd>
+        <dt class="muted">CP en acquisition</dt><dd style="margin:0"><strong>${fmtDays(b.cpNext.acquired + b.cpNext.adjustments - b.cpNext.taken)} j</strong></dd>
+        <dt class="muted">RTT ${b.rtt.year}</dt><dd style="margin:0"><strong>${fmtDays(b.rtt.remaining)} j</strong></dd>
+      </dl>
+      <h3>Corriger un solde</h3>
+      <p class="muted small">Utilisez une correction pour reprendre les soldes existants lors de la mise en service, reporter des jours ou corriger une erreur (valeur négative pour retirer des jours).</p>
+      <form id="adj-form">
+        <div id="adj-error"></div>
+        <div class="row">
+          <div class="field"><label for="adj-counter">Compteur</label>
+            <select id="adj-counter" name="counter">
+              <option value="cp:${cpPeriods[0]}">CP à prendre (acquis ${cpPeriods[0]}-${cpPeriods[0] + 1})</option>
+              <option value="cp:${cpPeriods[1]}">CP en acquisition (${cpPeriods[1]}-${cpPeriods[1] + 1})</option>
+              <option value="rtt:${b.rtt.year}">RTT ${b.rtt.year}</option>
+              <option value="rtt:${b.rtt.year + 1}">RTT ${b.rtt.year + 1}</option>
+            </select>
+          </div>
+          <div class="field"><label for="adj-days">Jours (+ / −)</label><input id="adj-days" name="days" type="number" step="0.5" required placeholder="ex. 12.5 ou -2"></div>
+        </div>
+        <div class="field"><label for="adj-reason">Motif</label><input id="adj-reason" name="reason" required maxlength="300" placeholder="ex. Reprise du solde au ${frDate(isoToday())}"></div>
+        <button class="btn secondary" type="submit">Ajouter la correction</button>
+      </form>
+      ${
+        adjustments.length
+          ? `<h3 style="margin-top:18px">Corrections enregistrées</h3><div class="table-wrap"><table><thead><tr><th>Compteur</th><th>Jours</th><th>Motif</th><th></th></tr></thead><tbody>
+          ${adjustments
+            .map(
+              (a) => `<tr><td>${a.counter === 'cp' ? `CP ${a.period}-${a.period + 1}` : `RTT ${a.period}`}</td><td class="num">${a.days > 0 ? '+' : ''}${fmtDays(a.days)}</td>
+              <td class="small">${esc(a.reason)}<div class="muted">${esc(a.by_first || '')} ${esc(a.by_last || '')} · ${frDateTime(a.created_at)}</div></td>
+              <td><button class="btn ghost small" data-del-adj="${a.id}" title="Supprimer">✕</button></td></tr>`
+            )
+            .join('')}</tbody></table></div>`
+          : ''
+      }`
+    );
+    const reopen = async () => {
+      const users = await api('/admin/users');
+      pageAdminUsers(main);
+      const fresh = users.find((x) => x.id === u.id);
+      if (fresh) userPanel(fresh, main);
+    };
+    $modal.querySelector('#u-edit').addEventListener('click', () => userForm(u, main));
+    $modal.querySelector('#u-absence').addEventListener('click', () => pageNewRequest(null, { forUser: u }));
+    $modal.querySelector('#u-history').addEventListener('click', () => {
+      $modal.close();
+      state.adminFilters = { status: '', user_id: String(u.id), year: '' };
+      location.hash = '#/admin/demandes';
+    });
+    $modal.querySelector('#u-reset').addEventListener('click', async () => {
+      if (!confirm(`Générer un nouveau mot de passe provisoire pour ${u.first_name} ${u.last_name} ?`)) return;
+      try {
+        const res = await api(`/admin/users/${u.id}/reset-password`, { method: 'POST' });
+        showPassword(res.username, res.temporaryPassword, 'Nouveau mot de passe provisoire');
+        pageAdminUsers(main);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    $modal.querySelector('#adj-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const data = formData(e.target);
+      const [counter, period] = data.counter.split(':');
+      try {
+        await api(`/admin/users/${u.id}/adjustments`, {
+          method: 'POST',
+          body: { counter, period: Number(period), days: Number(String(data.days).replace(',', '.')), reason: data.reason },
+        });
+        toast('Correction enregistrée.');
+        reopen();
+      } catch (err) {
+        $modal.querySelector('#adj-error').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+      }
+    });
+    $modal.querySelectorAll('[data-del-adj]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (!confirm('Supprimer cette correction ?')) return;
+        await api(`/admin/adjustments/${btn.dataset.delAdj}`, { method: 'DELETE' });
+        reopen();
+      })
+    );
+  }
+
+  // ---------------- Routeur ----------------
+  const ROUTES = {
+    '#/': pageDashboard,
+    '#/nouvelle-demande': pageNewRequest,
+    '#/mes-demandes': pageMyRequests,
+    '#/planning': pagePlanning,
+    '#/profil': pageProfile,
+    '#/admin/demandes': pageAdminRequests,
+    '#/admin/salaries': pageAdminUsers,
+  };
+
+  async function route() {
+    if (!state.me) return;
+    if (state.me.user.must_change_password) return renderForcedPasswordChange();
+    const hash = location.hash || '#/';
+    let page = ROUTES[hash];
+    if (!page || (hash.startsWith('#/admin') && state.me.user.role !== 'admin')) {
+      location.hash = '#/';
+      return;
+    }
+    if ($modal.open) $modal.close();
+    // Rafraîchit les compteurs (notifications, demandes à valider)
+    try {
+      state.me = { ...state.me, ...(await api('/me')) };
+    } catch {
+      return;
+    }
+    renderShell();
+    const main = document.getElementById('main');
+    try {
+      await page(main);
+    } catch (err) {
+      if (err.status !== 401) main.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+    }
+    window.scrollTo(0, 0);
+  }
+
+  async function boot() {
+    try {
+      state.me = await api('/me');
+    } catch {
+      return renderLogin();
+    }
+    if (!state.types.length) {
+      state.types = await api('/leave-types');
+      state.typeMap = Object.fromEntries(state.types.map((t) => [t.code, t]));
+    }
+    route();
+  }
+
+  window.addEventListener('hashchange', route);
+  boot();
+})();
