@@ -38,6 +38,11 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 
 ## Lancer en local
 
+**Sous Windows, le plus simple :** installer Node.js (version LTS, https://nodejs.org), puis double-cliquer sur
+`demarrer-windows.bat`. Le navigateur s'ouvre sur l'application.
+
+**Ou en ligne de commande :**
+
 Prérequis : Node.js 22.5 ou plus récent.
 
 ```bash
