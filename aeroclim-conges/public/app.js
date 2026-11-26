@@ -203,6 +203,7 @@
   const ADMIN_NAV = [
     { hash: '#/admin/demandes', label: 'Validation', badge: () => state.me.pendingToReview },
     { hash: '#/admin/salaries', label: 'Salariés' },
+    { hash: '#/admin/paie', label: 'Paie' },
   ];
 
   function renderShell() {
@@ -961,6 +962,178 @@
     );
   }
 
+  // ---------------- Administration : saisie de paie ----------------
+  const PAY_COLS = [
+    { key: 'meals', label: 'Paniers repas', short: 'Repas', step: 1, group: 'repas' },
+    { key: 'abs_cp', label: 'Congés payés (j)', short: 'CP', step: 0.5, group: 'abs' },
+    { key: 'abs_rtt', label: 'RTT (j)', short: 'RTT', step: 0.5, group: 'abs' },
+    { key: 'abs_maladie', label: 'Arrêt maladie (j)', short: 'Maladie', step: 0.5, group: 'abs' },
+    { key: 'abs_familial', label: 'Événement familial (j)', short: 'Év. fam.', step: 0.5, group: 'abs' },
+    { key: 'abs_sans_solde', label: 'Congé sans solde (j)', short: 'Sans solde', step: 0.5, group: 'abs' },
+    { key: 'abs_autre', label: 'Absence exceptionnelle (j)', short: 'Abs. except.', step: 0.5, group: 'abs' },
+    { key: 'absence_details', label: 'Détail des absences', short: 'Détail des absences', text: true, wide: true, group: 'abs' },
+    { key: 'overtime_25', label: 'Heures supplémentaires à 25 %', short: 'H. sup. 25 %', step: 0.25, group: 'hs' },
+    { key: 'overtime_50', label: 'Heures supplémentaires à 50 %', short: 'H. sup. 50 %', step: 0.25, group: 'hs' },
+    { key: 'bonus_amount', label: 'Primes (€)', short: 'Primes €', step: 0.01, group: 'prime' },
+    { key: 'bonus_label', label: 'Motif de la prime', short: 'Motif prime', text: true, group: 'prime' },
+    { key: 'travel_days', label: 'Jours de grand déplacement', short: 'Gds dépl. (j)', step: 1, group: 'dep' },
+    { key: 'trip_count', label: "Nombre d'indemnités trajet", short: 'Trajets (nb)', step: 1, group: 'dep' },
+    { key: 'advance', label: 'Acompte versé (€)', short: 'Acompte €', step: 0.01, group: 'acompte' },
+    { key: 'comment', label: 'Observations', short: 'Observations', text: true, wide: true, group: 'obs' },
+  ];
+  const PAY_GROUPS = [
+    ['repas', ''], ['abs', 'Absences du mois (jours ouvrés)'], ['hs', 'Heures sup.'], ['prime', 'Primes'],
+    ['dep', 'Déplacements'], ['acompte', 'Acompte'], ['obs', ''],
+  ];
+
+  async function pageAdminPayroll(main) {
+    if (!state.payrollMonth) state.payrollMonth = isoToday().slice(0, 7);
+    const data = await api(`/admin/payroll/${state.payrollMonth}`);
+    const closed = data.status === 'closed';
+    let dirty = false;
+    const [y, m] = data.month.split('-').map(Number);
+
+    const cellInput = (row, c) => {
+      const v = row.entry[c.key];
+      const dis = closed ? 'disabled' : '';
+      if (c.text) return `<input type="text" class="pay-text ${c.wide ? 'wide' : ''}" data-f="${c.key}" value="${esc(v || '')}" maxlength="${c.key === 'absence_details' ? 1000 : 300}" aria-label="${esc(c.label)}" ${dis}>`;
+      const val = Number(v || 0);
+      return `<input type="number" inputmode="decimal" class="pay-num ${val ? 'has' : ''}" data-f="${c.key}" value="${val}" min="0" step="${c.step}" aria-label="${esc(c.label)}" ${dis}>`;
+    };
+
+    main.innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1>Saisie de paie</h1>
+          <div class="muted">Éléments variables à transmettre pour les fiches de paie</div>
+        </div>
+        <div class="actions">
+          ${closed ? '' : '<button class="btn" id="pay-save">Enregistrer</button>'}
+          <button class="btn yellow" id="pay-export">Télécharger Excel</button>
+          ${closed ? '<button class="btn ghost" id="pay-reopen">Rouvrir le mois</button>' : '<button class="btn secondary" id="pay-close">Clôturer le mois</button>'}
+        </div>
+      </div>
+      <div class="card">
+        <div class="planning-toolbar">
+          <button class="btn ghost small" data-pmove="-1" aria-label="Mois précédent">◀</button>
+          <div class="month">${esc(data.label)}</div>
+          <button class="btn ghost small" data-pmove="1" aria-label="Mois suivant">▶</button>
+          ${closed ? `<span class="badge approved">Clôturé par ${esc(data.closed_by || '')} le ${frDateTime(data.closed_at)}</span>` : '<span class="badge pending">Saisie en cours</span>'}
+          <span class="muted small" style="margin-left:auto">${data.workingDays} jours ouvrés dans le mois</span>
+        </div>
+        ${
+          closed
+            ? '<div class="alert success small">Le mois est clôturé : la saisie est figée. Téléchargez le fichier Excel pour l\'envoyer en paie. Pour corriger, rouvrez le mois.</div>'
+            : `<div class="alert info small">Les absences et les paniers repas sont préremplis à partir des congés acceptés (repas = jours ouvrés du mois − absences). Les lignes <em>en italique</em> n'ont pas encore été enregistrées. Pensez à <strong>Enregistrer</strong>, puis à <strong>Clôturer le mois</strong> une fois la saisie terminée.</div>
+               <div class="filters"><button class="btn ghost small" id="pay-sync">Reprendre les absences depuis les congés acceptés</button></div>`
+        }
+        <div class="pay-wrap">
+          <table class="pay-table">
+            <thead>
+              <tr class="groups"><th class="name-col"></th>${PAY_GROUPS.map(([g, l]) => `<th colspan="${PAY_COLS.filter((c) => c.group === g).length}" class="g-${g}">${esc(l)}</th>`).join('')}</tr>
+              <tr><th class="name-col">Salarié</th>${PAY_COLS.map((c) => `<th title="${esc(c.label)}" class="g-${c.group}">${esc(c.short)}</th>`).join('')}</tr>
+            </thead>
+            <tbody>
+              ${data.rows
+                .map(
+                  (r) => `<tr data-uid="${r.user.id}" class="${r.saved ? '' : 'unsaved'}">
+                    <td class="name-col"><strong>${esc(r.user.last_name)}</strong> ${esc(r.user.first_name)}${r.differs ? ' <span class="warn" title="Les absences saisies ne correspondent plus aux congés acceptés dans l\'application">⚠</span>' : ''}</td>
+                    ${PAY_COLS.map((c) => `<td class="g-${c.group}">${cellInput(r, c)}</td>`).join('')}
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+            <tfoot><tr><td class="name-col">TOTAL</td>${PAY_COLS.map((c) => `<td data-total="${c.key}">${c.text ? '' : ''}</td>`).join('')}</tr></tfoot>
+          </table>
+        </div>
+      </div>`;
+
+    const rowsById = Object.fromEntries(data.rows.map((r) => [String(r.user.id), r]));
+    const updateTotals = () => {
+      for (const c of PAY_COLS) {
+        if (c.text) continue;
+        let t = 0;
+        main.querySelectorAll(`tbody input[data-f="${c.key}"]`).forEach((i) => (t += Number(String(i.value).replace(',', '.')) || 0));
+        const cell = main.querySelector(`[data-total="${c.key}"]`);
+        cell.textContent = fmtDays(t) + (c.key === 'bonus_amount' || c.key === 'advance' ? ' €' : '');
+      }
+    };
+    updateTotals();
+
+    main.querySelector('tbody').addEventListener('input', (e) => {
+      if (!e.target.matches('input')) return;
+      dirty = true;
+      if (e.target.type === 'number') e.target.classList.toggle('has', Number(e.target.value) > 0);
+      updateTotals();
+    });
+
+    const collect = () =>
+      [...main.querySelectorAll('tbody tr[data-uid]')].map((tr) => {
+        const entry = { user_id: Number(tr.dataset.uid) };
+        tr.querySelectorAll('input[data-f]').forEach((i) => (entry[i.dataset.f] = i.value));
+        return entry;
+      });
+
+    const save = async (quiet) => {
+      await api(`/admin/payroll/${data.month}`, { method: 'PUT', body: { entries: collect() } });
+      dirty = false;
+      if (!quiet) toast('Saisie enregistrée.');
+    };
+
+    const go = async (fn) => {
+      try {
+        await fn();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    main.querySelectorAll('[data-pmove]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (dirty && !confirm('Des modifications ne sont pas enregistrées. Changer de mois quand même ?')) return;
+        state.payrollMonth = new Date(Date.UTC(y, m - 1 + Number(b.dataset.pmove), 1)).toISOString().slice(0, 7);
+        pageAdminPayroll(main);
+      })
+    );
+    main.querySelector('#pay-save')?.addEventListener('click', () => go(async () => {
+      await save();
+      pageAdminPayroll(main);
+    }));
+    main.querySelector('#pay-sync')?.addEventListener('click', () => {
+      main.querySelectorAll('tbody tr[data-uid]').forEach((tr) => {
+        const r = rowsById[tr.dataset.uid];
+        for (const c of PAY_COLS.filter((x) => x.group === 'abs')) {
+          const input = tr.querySelector(`[data-f="${c.key}"]`);
+          input.value = c.key === 'absence_details' ? r.computed.details : r.computed.byType[c.key.slice(4)] || 0;
+          if (input.type === 'number') input.classList.toggle('has', Number(input.value) > 0);
+        }
+        tr.querySelector('.warn')?.remove();
+      });
+      dirty = true;
+      updateTotals();
+      toast('Absences reprises. Vérifiez les paniers repas puis enregistrez.');
+    });
+    main.querySelector('#pay-close')?.addEventListener('click', () => go(async () => {
+      if (!confirm(`Clôturer la saisie de ${data.label} ? Elle ne sera plus modifiable (sauf réouverture).`)) return;
+      await save(true);
+      await api(`/admin/payroll/${data.month}/close`, { method: 'POST' });
+      toast('Mois clôturé. Le fichier Excel est prêt.');
+      pageAdminPayroll(main);
+    }));
+    main.querySelector('#pay-reopen')?.addEventListener('click', () => go(async () => {
+      if (!confirm(`Rouvrir la saisie de ${data.label} pour la modifier ?`)) return;
+      await api(`/admin/payroll/${data.month}/reopen`, { method: 'POST' });
+      pageAdminPayroll(main);
+    }));
+    main.querySelector('#pay-export').addEventListener('click', () => go(async () => {
+      if (dirty) {
+        if (!confirm('Enregistrer les modifications avant de télécharger ?')) return;
+        await save(true);
+      }
+      window.location.href = `/api/admin/payroll/${data.month}/export.xlsx`;
+    }));
+  }
+
   // ---------------- Routeur ----------------
   const ROUTES = {
     '#/': pageDashboard,
@@ -970,6 +1143,7 @@
     '#/profil': pageProfile,
     '#/admin/demandes': pageAdminRequests,
     '#/admin/salaries': pageAdminUsers,
+    '#/admin/paie': pageAdminPayroll,
   };
 
   async function route() {

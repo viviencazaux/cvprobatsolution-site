@@ -294,3 +294,31 @@ footer.app-footer { text-align: center; color: var(--muted); font-size: .78rem; 
   table.responsive td[data-label]::before { content: attr(data-label) " : "; font-weight: 700; color: var(--muted); font-size: .8rem; }
   table.responsive td.num { text-align: left; }
 }
+
+/* ---------- Saisie de paie ---------- */
+.pay-wrap { overflow: auto; max-height: calc(100vh - 260px); border: 1px solid var(--line); border-radius: 10px; }
+.pay-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: .84rem; }
+.pay-table th { position: sticky; top: 0; z-index: 2; background: var(--black); color: var(--yellow); border-bottom: 0; text-align: center; padding: 8px 6px; font-size: .72rem; }
+.pay-table tr.groups th { top: 0; background: var(--red); color: var(--white); padding: 5px 6px; border-right: 2px solid var(--white); }
+.pay-table thead tr:nth-child(2) th { top: 27px; }
+.pay-table td { padding: 4px 4px; border-bottom: 1px solid var(--line); text-align: center; background: var(--white); }
+.pay-table td.g-abs { background: #fff8f8; }
+.pay-table td.g-hs, .pay-table td.g-dep { background: #fcfcf4; }
+.pay-table .name-col { position: sticky; left: 0; z-index: 1; text-align: left; white-space: nowrap; padding: 4px 12px; min-width: 190px; border-right: 2px solid var(--black); background: var(--white); }
+.pay-table th.name-col { z-index: 3; background: var(--black); }
+.pay-table tr.groups th.name-col { background: var(--red); }
+.pay-table tr.unsaved td { font-style: italic; }
+.pay-table tr:hover td { background: var(--yellow-soft); }
+.pay-table input { padding: 6px 6px; border-radius: 6px; font-size: .85rem; }
+.pay-table input.pay-num { width: 74px; text-align: center; color: #9a9aa0; }
+.pay-table input.pay-num.has { color: var(--ink); font-weight: 700; border-color: var(--ink); }
+.pay-table input.pay-text { width: 150px; }
+.pay-table input.pay-text.wide { width: 260px; }
+.pay-table input:disabled { background: #f4f4f5; border-color: transparent; }
+.pay-table tfoot td { position: sticky; bottom: 0; background: var(--yellow); font-weight: 800; border-top: 2px solid var(--black); }
+.pay-table tfoot td.name-col { background: var(--yellow); }
+.pay-table .warn { color: #b45309; cursor: help; }
+@media (max-width: 1480px) and (min-width: 861px) {
+  .topbar .brand span { display: none; }
+  .topbar nav a { padding: 8px 10px; }
+}

@@ -21,6 +21,15 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Corrections de solde (reprise des soldes existants, report, erreur)
 - Export CSV (ouvrable dans Excel) de toutes les absences d'une année
 
+**Saisie de paie** (onglet « Paie », réservé aux administrateurs)
+- Chaque fin de mois, saisie par salarié des éléments variables : paniers repas, absences (congés payés, RTT,
+  maladie, événement familial, sans solde, absence exceptionnelle), heures supplémentaires à 25 % et 50 %, primes
+  (montant et motif), grands déplacements, indemnités de trajet, acompte, observations
+- Absences et paniers repas préremplis depuis les congés acceptés (repas = jours ouvrés du mois − absences),
+  modifiables ; un ⚠ signale une saisie qui ne correspond plus aux congés acceptés
+- « Clôturer le mois » fige la saisie et prévient l'autre administrateur ; le mois peut être rouvert pour correction
+- Export Excel (.xlsx) mis en forme aux couleurs AEROCLIM, avec totaux, prêt à envoyer au cabinet de paie
+
 ## Règles de calcul
 
 - **Congés payés** : 25 jours ouvrés par an (modifiable par salarié), acquis à raison de 2,08 j par mois travaillé sur la période de référence du 1er juin au 31 mai. Les jours acquis sur une période se prennent du 1er juin suivant au 31 mai de l'année d'après. La pose par anticipation est possible (avertissement affiché à l'admin).
@@ -82,6 +91,7 @@ le fichier dans `public/img/logo.png` : il remplacera automatiquement le logo pa
 server.js          démarrage du serveur
 src/app.js         API (authentification, demandes, administration)
 src/balances.js    calcul des soldes et types d'absence
+src/payroll.js     saisie mensuelle de paie et export Excel
 src/calendar.js    jours ouvrés et jours fériés
 src/db.js          base de données SQLite
 src/seed.js        liste initiale des salariés

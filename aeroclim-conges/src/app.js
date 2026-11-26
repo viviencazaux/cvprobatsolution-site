@@ -11,6 +11,7 @@ const cal = require('./calendar');
 const bal = require('./balances');
 const { transaction } = require('./db');
 const { makeUsername, generatePassword, titleCase } = require('./seed');
+const payroll = require('./payroll');
 
 const SESSION_COOKIE = 'aeroclim_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 heures
@@ -619,6 +620,68 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     res.send('﻿' + lines.join('\r\n') + '\r\n');
   });
 
+  // ---------- Saisie mensuelle de paie ----------
+  function payrollMonth(req) {
+    const month = String(req.params.month || '');
+    if (!payroll.monthBounds(month)) fail(400, 'Mois invalide.');
+    return month;
+  }
+  function payrollStatus(month) {
+    return db.prepare('SELECT status FROM payroll_months WHERE month = ?').get(month)?.status || 'draft';
+  }
+
+  admin.get('/payroll/:month', (req, res) => {
+    res.json(payroll.getMonth(db, payrollMonth(req)));
+  });
+
+  admin.put('/payroll/:month', (req, res) => {
+    const month = payrollMonth(req);
+    if (payrollStatus(month) === 'closed') fail(409, 'Ce mois est clôturé. Rouvrez-le pour modifier la saisie.');
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : null;
+    if (!entries) fail(400, 'Aucune saisie reçue.');
+    transaction(db, () => payroll.saveEntries(db, month, entries, req.user.id));
+    audit(req.user.id, 'payroll_saved', { month, count: entries.length });
+    res.json(payroll.getMonth(db, month));
+  });
+
+  admin.post('/payroll/:month/close', (req, res) => {
+    const month = payrollMonth(req);
+    transaction(db, () => {
+      // Enregistre les valeurs proposées pour les salariés pas encore saisis, afin de figer le mois
+      const data = payroll.getMonth(db, month);
+      const missing = data.rows.filter((r) => !r.saved).map((r) => ({ ...r.entry, user_id: r.user.id }));
+      if (missing.length) payroll.saveEntries(db, month, missing, req.user.id);
+      db.prepare(
+        `INSERT INTO payroll_months (month, status, closed_by, closed_at) VALUES (?, 'closed', ?, datetime('now'))
+         ON CONFLICT (month) DO UPDATE SET status = 'closed', closed_by = excluded.closed_by, closed_at = excluded.closed_at`
+      ).run(month, req.user.id);
+    });
+    audit(req.user.id, 'payroll_closed', { month });
+    const data = payroll.getMonth(db, month);
+    const name = `${req.user.first_name} ${req.user.last_name}`;
+    for (const a of q.admins.all()) {
+      if (a.id === req.user.id) continue;
+      notify(a, `La saisie de paie de ${data.label} a été clôturée par ${name}. Le fichier Excel est prêt à être téléchargé.`, '#/admin/paie', `Saisie de paie ${data.label} clôturée`);
+    }
+    res.json(data);
+  });
+
+  admin.post('/payroll/:month/reopen', (req, res) => {
+    const month = payrollMonth(req);
+    db.prepare("UPDATE payroll_months SET status = 'draft', closed_by = NULL, closed_at = NULL WHERE month = ?").run(month);
+    audit(req.user.id, 'payroll_reopened', { month });
+    res.json(payroll.getMonth(db, month));
+  });
+
+  admin.get('/payroll/:month/export.xlsx', async (req, res) => {
+    const month = payrollMonth(req);
+    const buffer = await payroll.buildWorkbook(payroll.getMonth(db, month));
+    audit(req.user.id, 'payroll_exported', { month });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="paie-aeroclim-${month}.xlsx"`);
+    res.send(Buffer.from(buffer));
+  });
+
   app.use('/api/admin', admin);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Ressource introuvable.')));
 
@@ -634,8 +697,8 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
   // ---------- Gestion des erreurs ----------
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
-    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Requête invalide.' });
+    if (err instanceof HttpError || (err.status >= 400 && err.status < 500)) return res.status(err.status).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: 'Erreur interne du serveur.' });
   });

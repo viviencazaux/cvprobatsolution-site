@@ -172,3 +172,84 @@ test('parcours complet : demande, validation, soldes, planning', async () => {
     server.close();
   }
 });
+
+// ---------- Saisie de paie ----------
+test('saisie de paie : préremplissage, enregistrement, clôture, export Excel', async () => {
+  const ExcelJS = require('exceljs');
+  const { db, server, base, passwords } = await startServer();
+  try {
+    const emp = await loginAndSetPassword(base, 'julia.pilot', passwords['julia.pilot']);
+    const marco = await loginAndSetPassword(base, 'marco.morera', passwords['marco.morera']);
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    const juliaId = db.prepare("SELECT id FROM users WHERE username='julia.pilot'").get().id;
+
+    // Congé à cheval sur deux mois : 26/02/2027 → 03/03/2027 (2 j en février, 3 j en mars)
+    let r = await emp('/requests', { method: 'POST', body: { type: 'cp', start_date: '2027-02-26', end_date: '2027-03-03' } });
+    await elodie(`/admin/requests/${r.data.request.id}/decide`, { method: 'POST', body: { decision: 'approved' } });
+
+    // Réservé aux administrateurs
+    r = await emp('/admin/payroll/2027-03');
+    assert.equal(r.status, 403);
+
+    r = await elodie('/admin/payroll/2027-03');
+    assert.equal(r.status, 200);
+    assert.equal(r.data.workingDays, 22); // 23 jours de semaine moins le lundi de Pâques (29/03/2027)
+    let julia = r.data.rows.find((x) => x.user.id === juliaId);
+    assert.equal(julia.saved, false);
+    assert.equal(julia.entry.abs_cp, 3);
+    assert.equal(julia.entry.meals, 19);
+    assert.match(julia.entry.absence_details, /Congés payés du 01\/03 au 03\/03 \(3 j\)/);
+
+    // Valeur invalide refusée
+    r = await elodie('/admin/payroll/2027-03', { method: 'PUT', body: { entries: [{ user_id: juliaId, meals: -2 }] } });
+    assert.equal(r.status, 400);
+
+    // Enregistrement
+    r = await elodie('/admin/payroll/2027-03', {
+      method: 'PUT',
+      body: { entries: [{ ...julia.entry, user_id: juliaId, meals: 18, overtime_25: 4.5, bonus_amount: 150, bonus_label: 'Prime chantier', advance: 200 }] },
+    });
+    assert.equal(r.status, 200);
+    julia = r.data.rows.find((x) => x.user.id === juliaId);
+    assert.equal(julia.saved, true);
+    assert.equal(julia.entry.meals, 18);
+
+    // Clôture : figée, Marco est notifié
+    r = await elodie('/admin/payroll/2027-03/close', { method: 'POST' });
+    assert.equal(r.data.status, 'closed');
+    assert.ok(r.data.rows.every((x) => x.saved));
+    r = await elodie('/admin/payroll/2027-03', { method: 'PUT', body: { entries: [] } });
+    assert.equal(r.status, 409);
+    r = await marco('/notifications');
+    assert.match(r.data[0].message, /clôturée par Elodie CORDONNIER/);
+
+    // Export Excel téléchargé par Marco
+    const cookieRes = await fetch(base + '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'aeroclim' },
+      body: JSON.stringify({ username: 'marco.morera', password: 'Nouveau123' }),
+    });
+    const cookie = cookieRes.headers.get('set-cookie').split(';')[0];
+    const res = await fetch(base + '/api/admin/payroll/2027-03/export.xlsx', { headers: { Cookie: cookie } });
+    assert.equal(res.status, 200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+    const ws = wb.worksheets[0];
+    assert.match(ws.getCell('A1').value, /mars 2027/);
+    let found = false;
+    ws.eachRow((row) => {
+      if (row.getCell(1).value === 'PILOT') {
+        found = true;
+        assert.equal(row.getCell(3).value, 18); // repas
+        assert.equal(row.getCell(4).value, 3); // CP
+      }
+    });
+    assert.ok(found);
+
+    // Réouverture
+    r = await elodie('/admin/payroll/2027-03/reopen', { method: 'POST' });
+    assert.equal(r.data.status, 'draft');
+  } finally {
+    server.close();
+  }
+});

@@ -67,6 +67,37 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, is_read);
 
+CREATE TABLE IF NOT EXISTS payroll_months (
+  month TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'closed')),
+  closed_by INTEGER REFERENCES users(id),
+  closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS payroll_entries (
+  month TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  meals REAL NOT NULL DEFAULT 0,
+  overtime_25 REAL NOT NULL DEFAULT 0,
+  overtime_50 REAL NOT NULL DEFAULT 0,
+  bonus_amount REAL NOT NULL DEFAULT 0,
+  bonus_label TEXT,
+  travel_days REAL NOT NULL DEFAULT 0,
+  trip_count REAL NOT NULL DEFAULT 0,
+  advance REAL NOT NULL DEFAULT 0,
+  abs_cp REAL NOT NULL DEFAULT 0,
+  abs_rtt REAL NOT NULL DEFAULT 0,
+  abs_maladie REAL NOT NULL DEFAULT 0,
+  abs_familial REAL NOT NULL DEFAULT 0,
+  abs_sans_solde REAL NOT NULL DEFAULT 0,
+  abs_autre REAL NOT NULL DEFAULT 0,
+  absence_details TEXT,
+  comment TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (month, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER,
