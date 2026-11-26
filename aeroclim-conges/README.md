@@ -63,8 +63,8 @@ node src/cli.js reset-password elodie.cordonnier  # nouveau mot de passe proviso
 
 ## Logo
 
-Le logo affiché est `public/img/logo.svg` (reproduction simplifiée). Pour utiliser le logo officiel, déposez
-le fichier dans `public/img/logo.png` : il remplacera automatiquement le logo par défaut.
+Le logo officiel est `public/img/logo.png` (utilisé dans l'application et dans l'export Excel de paie). Pour le changer,
+remplacez simplement ce fichier.
 
 ## Mise en ligne sur un VPS OVH
 

@@ -1,7 +1,6 @@
 'use strict';
 
 const path = require('node:path');
-const fs = require('node:fs');
 const crypto = require('node:crypto');
 const express = require('express');
 const helmet = require('helmet');
@@ -687,11 +686,7 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
 
   // ---------- Fichiers statiques ----------
   app.get('/health', (_req, res) => res.json({ ok: true }));
-  // Logo : si un fichier public/img/logo.png est présent, il remplace le logo SVG par défaut.
-  app.get('/img/logo', (_req, res) => {
-    const png = path.join(publicDir, 'img', 'logo.png');
-    res.sendFile(fs.existsSync(png) ? png : path.join(publicDir, 'img', 'logo.svg'));
-  });
+  app.get('/img/logo', (_req, res) => res.sendFile(path.join(publicDir, 'img', 'logo.png')));
   app.use(express.static(publicDir, { index: 'index.html', maxAge: '1h' }));
 
   // ---------- Gestion des erreurs ----------

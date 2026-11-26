@@ -235,7 +235,8 @@ test('saisie de paie : préremplissage, enregistrement, clôture, export Excel',
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
     const ws = wb.worksheets[0];
-    assert.match(ws.getCell('A1').value, /mars 2027/);
+    assert.match(ws.getCell('D1').value, /mars 2027/);
+    assert.equal(ws.getImages().length, 1, 'logo présent');
     let found = false;
     ws.eachRow((row) => {
       if (row.getCell(1).value === 'PILOT') {

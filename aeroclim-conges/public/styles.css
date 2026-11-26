@@ -57,7 +57,7 @@ h3 { font-size: 1rem; }
   box-shadow: 0 20px 60px rgba(0,0,0,.45); overflow: hidden;
 }
 .login-card .login-head { background: var(--black); padding: 26px 24px 20px; text-align: center; border-bottom: 5px solid var(--yellow); }
-.login-card .login-head img { width: 260px; max-width: 100%; height: auto; }
+.login-card .login-head img { width: 330px; max-width: 100%; height: auto; }
 .login-card .login-head p { color: var(--yellow); margin: 12px 0 0; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .8rem; }
 .login-card form { padding: 24px; }
 .login-card .hint { font-size: .82rem; color: var(--muted); margin-top: 14px; text-align: center; }

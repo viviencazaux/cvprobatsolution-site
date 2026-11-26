@@ -2,7 +2,11 @@
 
 // Saisie mensuelle des éléments variables de paie (repas, absences, heures sup, primes…).
 
+const path = require('node:path');
+const fs = require('node:fs');
 const ExcelJS = require('exceljs');
+
+const LOGO_FILE = path.join(__dirname, '..', 'public', 'img', 'logo.png');
 const cal = require('./calendar');
 const { LEAVE_TYPES, LEAVE_TYPE_MAP } = require('./balances');
 
@@ -214,22 +218,28 @@ async function buildWorkbook(data) {
   const YELLOW = 'FFFFD400';
   const BLACK = 'FF111111';
 
-  ws.mergeCells(1, 1, 1, lastCol);
-  const title = ws.getCell(1, 1);
+  ws.mergeCells(1, 4, 1, lastCol);
+  const title = ws.getCell(1, 4);
   title.value = `AEROCLIM – Éléments variables de paie – ${data.label}`;
   title.font = { bold: true, size: 16, color: { argb: YELLOW } };
   title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: RED } };
   title.alignment = { vertical: 'middle' };
   ws.getRow(1).height = 28;
+  ws.getRow(2).height = 18;
+  ws.getRow(3).height = 16;
+  if (fs.existsSync(LOGO_FILE)) {
+    const logoId = wb.addImage({ filename: LOGO_FILE, extension: 'png' });
+    ws.addImage(logoId, { tl: { col: 0.1, row: 0.1 }, ext: { width: 215, height: 63 } });
+  }
 
-  ws.mergeCells(2, 1, 2, lastCol);
-  ws.getCell(2, 1).value =
+  ws.mergeCells(2, 4, 2, lastCol);
+  ws.getCell(2, 4).value =
     `Période du ${data.from.split('-').reverse().join('/')} au ${data.to.split('-').reverse().join('/')} – ${data.workingDays} jours ouvrés` +
     (data.status === 'closed' ? ` – Saisie clôturée par ${data.closed_by}` : ' – Saisie non clôturée (provisoire)');
-  ws.getCell(2, 1).font = { italic: true, color: { argb: data.status === 'closed' ? 'FF15803D' : RED } };
-  ws.mergeCells(3, 1, 3, lastCol);
-  ws.getCell(3, 1).value = `Exporté le ${new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}`;
-  ws.getCell(3, 1).font = { size: 9, color: { argb: 'FF6B6B70' } };
+  ws.getCell(2, 4).font = { italic: true, color: { argb: data.status === 'closed' ? 'FF15803D' : RED } };
+  ws.mergeCells(3, 4, 3, lastCol);
+  ws.getCell(3, 4).value = `Exporté le ${new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}`;
+  ws.getCell(3, 4).font = { size: 9, color: { argb: 'FF6B6B70' } };
 
   const header = ws.getRow(5);
   columns.forEach((c, i) => {
