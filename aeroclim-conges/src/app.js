@@ -93,10 +93,16 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     audit: db.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?, ?, ?)'),
   };
 
+  // ---------- Paramètres généraux (table settings) ----------
+  const getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || '';
+  const setSetting = (key, value) =>
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, String(value ?? ''));
+
   function notify(user, message, link, emailSubject) {
     q.addNotif.run(user.id, message, link || null);
     if (user.email && mailer) {
-      const url = appUrl ? `\n\nAccéder à l'application : ${appUrl}${link || ''}` : '';
+      const base = getSetting('app_url') || appUrl;
+      const url = base ? `\n\nAccéder à l'application : ${base}/${link || ''}` : '';
       mailer.send(user.email, emailSubject || 'AEROCLIM Congés', `Bonjour ${user.first_name},\n\n${message}${url}\n\nAEROCLIM – Gestion des congés`);
     }
   }
@@ -112,9 +118,13 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
 
   function validatorsFor(user) {
     const list = q.admins.all().filter((a) => a.id !== user.id);
+    // Ordre : valideurs choisis dans les Paramètres, sinon Elodie puis Marco
+    const configured = [getSetting('default_validator_id'), getSetting('default_backup_validator_id')].map(Number);
     const rank = (a) => {
+      const c = configured.indexOf(a.id);
+      if (c !== -1 && a.id) return c;
       const i = DEFAULT_VALIDATORS.indexOf(a.username);
-      return i === -1 ? 99 : i;
+      return i === -1 ? 99 : 10 + i;
     };
     list.sort((a, b) => rank(a) - rank(b) || a.last_name.localeCompare(b.last_name));
     return list;
@@ -560,6 +570,37 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     audit(req.user.id, 'request_created_by_admin', { id: created.id, user_id: employee.id });
     notify(employee, `Une absence a été enregistrée pour vous : ${describeRequest(created)}.`, '#/mes-demandes', 'Absence enregistrée');
     res.status(201).json({ request: created });
+  });
+
+  // ---------- Paramètres généraux ----------
+  function generalSettings() {
+    const admins = q.admins.all().sort((a, b) => a.last_name.localeCompare(b.last_name));
+    const ordered = validatorsFor({ id: 0 });
+    return {
+      admins: admins.map((a) => ({ id: a.id, name: fullName(a), email: a.email })),
+      defaultValidator: ordered[0]?.id || null,
+      defaultBackup: ordered[1]?.id || null,
+      appUrl: getSetting('app_url') || appUrl || '',
+    };
+  }
+
+  admin.get('/settings', (_req, res) => res.json(generalSettings()));
+
+  admin.put('/settings', (req, res) => {
+    const admins = q.admins.all();
+    const isAdmin = (id) => admins.some((a) => a.id === Number(id));
+    const primary = req.body?.defaultValidator ? Number(req.body.defaultValidator) : null;
+    const backup = req.body?.defaultBackup ? Number(req.body.defaultBackup) : null;
+    if (primary && !isAdmin(primary)) fail(400, 'Le valideur prioritaire doit être un administrateur actif.');
+    if (backup && !isAdmin(backup)) fail(400, 'Le second valideur doit être un administrateur actif.');
+    if (primary && backup && primary === backup) fail(400, 'Choisissez deux valideurs différents.');
+    let url = String(req.body?.appUrl || '').trim().replace(/\/+$/, '');
+    if (url && !/^https?:\/\/[^\s/]+/.test(url)) fail(400, "Adresse de l'application invalide (ex. https://conges.aeroclim.fr).");
+    setSetting('default_validator_id', primary || '');
+    setSetting('default_backup_validator_id', backup || '');
+    setSetting('app_url', url);
+    audit(req.user.id, 'settings_updated', { primary, backup, url });
+    res.json(generalSettings());
   });
 
   // ---------- Paramètres d'envoi des e-mails ----------

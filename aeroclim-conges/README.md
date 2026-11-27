@@ -27,6 +27,11 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Corrections de solde (reprise des soldes existants, report, erreur)
 - Export CSV (ouvrable dans Excel) de toutes les absences d'une année
 
+**Paramètres** (onglet réservé aux administrateurs)
+- Boîte e-mail qui envoie les notifications (OVH, Gmail…), avec test d'envoi et message d'erreur explicite
+- Valideurs proposés par défaut dans « Nouvelle demande », et adresse e-mail de chaque administrateur
+- Adresse de l'application, ajoutée en lien dans les e-mails
+
 **Saisie de paie** (onglet « Paie », réservé aux administrateurs)
 - Chaque fin de mois, saisie par salarié des éléments variables : paniers repas, absences (congés payés, RTT,
   maladie, événement familial, sans solde, absence exceptionnelle), heures supplémentaires à 25 % et 50 %, primes
@@ -45,7 +50,7 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 ## Envoi des e-mails
 
 Les e-mails partent vers l'adresse renseignée pour chaque personne (liste des salariés ou page « Mon profil »).
-Pour activer l'envoi, un administrateur ouvre **Mon profil → Paramètres d'envoi des e-mails**, choisit le
+Pour activer l'envoi, un administrateur ouvre l'onglet **Paramètres** (réservé aux administrateurs), choisit le
 fournisseur (OVH, Gmail…), saisit l'adresse et le mot de passe de la boîte qui enverra les notifications,
 enregistre puis clique sur « Envoyer un e-mail de test ». En cas d'échec, la cause est indiquée (mot de passe
 refusé, serveur injoignable…). Il est aussi possible d'utiliser un fichier `.env` (voir `.env.example`).

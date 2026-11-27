@@ -338,3 +338,10 @@ footer.app-footer { text-align: center; color: var(--muted); font-size: .78rem; 
 .email-state.ok { color: var(--green); }
 .email-state.err { color: var(--red); }
 @media (max-width: 860px) { .email-input { min-width: 0; width: 100%; } }
+@media (max-width: 1200px) and (min-width: 861px) {
+  .topbar-inner { gap: 10px; padding: 10px 14px; }
+  .topbar .brand img { height: 38px; }
+  .user-menu-btn .name { display: none; }
+  .topbar nav { gap: 2px; }
+  .topbar nav a { padding: 7px 8px; font-size: .84rem; }
+}

@@ -204,6 +204,7 @@
     { hash: '#/admin/demandes', label: 'Validation', badge: () => state.me.pendingToReview },
     { hash: '#/admin/salaries', label: 'Salariés' },
     { hash: '#/admin/paie', label: 'Paie' },
+    { hash: '#/admin/parametres', label: 'Paramètres' },
   ];
 
   function renderShell() {
@@ -334,7 +335,7 @@
         <div><h1>Bonjour ${esc(me.user.first_name)}</h1><div class="muted">${esc(frDateLong(today))}</div></div>
         <div class="actions"><a class="btn" href="#/nouvelle-demande">+ Nouvelle demande</a></div>
       </div>
-      ${me.user.role === 'admin' && !me.mailEnabled ? '<div class="alert error"><strong>Les e-mails de notification ne partent pas encore.</strong> <a href="#/profil">Configurer l\'envoi des e-mails</a> (Mon profil &gt; Paramètres d\'envoi des e-mails).</div>' : ''}
+      ${me.user.role === 'admin' && !me.mailEnabled ? '<div class="alert error"><strong>Les e-mails de notification ne partent pas encore.</strong> <a href="#/admin/parametres">Configurer l\'adresse d\'envoi dans l\'onglet Paramètres</a>.</div>' : ''}
       ${me.user.role === 'admin' && me.pendingToReview ? `<div class="alert warning"><strong>${me.pendingToReview} demande(s)</strong> en attente de votre validation. <a href="#/admin/demandes">Les traiter</a></div>` : ''}
       ${balanceCards(me.balances)}
       <div class="card" style="margin-top:20px">
@@ -649,9 +650,8 @@
           <form id="pwd-form"><div id="pwd-error"></div>${passwordFields()}<button class="btn" type="submit">Modifier le mot de passe</button></form>
         </div>
       </div>
-      ${u.role === 'admin' ? '<div class="card" id="mail-card"></div>' : ''}`;
+      ${u.role === 'admin' ? '<div class="alert info small">Les paramètres de l\'application (e-mail d\'envoi des notifications, valideurs par défaut…) sont dans l\'onglet <a href="#/admin/parametres">Paramètres</a>.</div>' : ''}`;
     bindPasswordForm(main.querySelector('#pwd-form'), main.querySelector('#pwd-error'));
-    if (u.role === 'admin') renderMailSettings(main.querySelector('#mail-card'));
     main.querySelector('#email-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -661,6 +661,70 @@
       } catch (err) {
         main.querySelector('#email-msg').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
       }
+    });
+  }
+
+  // ---------------- Administration : paramètres ----------------
+  async function pageAdminSettings(main) {
+    const st = await api('/admin/settings');
+    const opt = (id, sel) => `<option value="${id}" ${id === sel ? 'selected' : ''}>`;
+    main.innerHTML = `
+      <div class="page-head">
+        <div><h1>Paramètres</h1><div class="muted">Réservé aux administrateurs</div></div>
+      </div>
+      <div class="card" id="mail-card"></div>
+      <div class="grid grid-2">
+        <div class="card">
+          <h2>Valideurs proposés par défaut</h2>
+          <p class="muted small">Pré-sélectionnés dans le formulaire « Nouvelle demande ». Le salarié peut toujours en choisir d'autres dans les menus déroulants.</p>
+          <form id="validators-form">
+            <div id="val-msg"></div>
+            <div class="field"><label for="s-primary">Valideur prioritaire</label>
+              <select id="s-primary" name="defaultValidator">${st.admins.map((a) => `${opt(a.id, st.defaultValidator)}${esc(a.name)}</option>`).join('')}</select></div>
+            <div class="field"><label for="s-backup">Second valideur</label>
+              <select id="s-backup" name="defaultBackup"><option value="">— Aucun —</option>${st.admins.map((a) => `${opt(a.id, st.defaultBackup)}${esc(a.name)}</option>`).join('')}</select></div>
+            <div class="table-wrap small" style="margin-bottom:12px">
+              <table><thead><tr><th>Administrateur</th><th>E-mail de notification</th></tr></thead><tbody>
+                ${st.admins.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.email ? esc(a.email) : '<span style="color:var(--red)">aucune adresse – ne recevra pas d\'e-mail</span>'}</td></tr>`).join('')}
+              </tbody></table>
+            </div>
+            <p class="muted small">Les adresses se modifient dans l'onglet <a href="#/admin/salaries">Salariés</a>.</p>
+            <button class="btn secondary" type="submit">Enregistrer</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Adresse de l'application</h2>
+          <p class="muted small">Ajoutée dans les e-mails pour ouvrir l'application d'un clic (ex. https://conges.aeroclim.fr une fois en ligne). Laisser vide pour ne pas mettre de lien.</p>
+          <form id="url-form">
+            <div id="url-msg"></div>
+            <div class="field"><label for="s-url">Adresse (URL)</label><input id="s-url" name="appUrl" type="url" value="${esc(st.appUrl)}" placeholder="https://conges.aeroclim.fr"></div>
+            <button class="btn secondary" type="submit">Enregistrer</button>
+          </form>
+        </div>
+      </div>`;
+    renderMailSettings(main.querySelector('#mail-card'));
+
+    const save = async (body, box) => {
+      try {
+        const cur = await api('/admin/settings');
+        await api('/admin/settings', {
+          method: 'PUT',
+          body: { defaultValidator: cur.defaultValidator, defaultBackup: cur.defaultBackup, appUrl: cur.appUrl, ...body },
+        });
+        box.innerHTML = '<div class="alert success small">Enregistré.</div>';
+        toast('Paramètres enregistrés.');
+      } catch (err) {
+        box.innerHTML = `<div class="alert error small">${esc(err.message)}</div>`;
+      }
+    };
+    main.querySelector('#validators-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      save({ defaultValidator: f.defaultValidator.value, defaultBackup: f.defaultBackup.value }, main.querySelector('#val-msg'));
+    });
+    main.querySelector('#url-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      save({ appUrl: e.target.appUrl.value }, main.querySelector('#url-msg'));
     });
   }
 
@@ -1339,6 +1403,7 @@
     '#/admin/demandes': pageAdminRequests,
     '#/admin/salaries': pageAdminUsers,
     '#/admin/paie': pageAdminPayroll,
+    '#/admin/parametres': pageAdminSettings,
   };
 
   async function route() {

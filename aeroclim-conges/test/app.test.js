@@ -453,3 +453,43 @@ test('paramètres e-mail saisis dans l’application : envoi réel des notificat
     smtp.server.close();
   }
 });
+
+test('onglet Paramètres : réservé aux admins, valideurs par défaut et lien dans les e-mails', async () => {
+  const { db, server, base, passwords, sent } = await startServer();
+  try {
+    const id = (u) => db.prepare('SELECT id FROM users WHERE username = ?').get(u).id;
+    const emp = await loginAndSetPassword(base, 'maud.taddei', passwords['maud.taddei']);
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+
+    // Inaccessible aux salariés
+    assert.equal((await emp('/admin/settings')).status, 403);
+    assert.equal((await emp('/admin/mail-settings')).status, 403);
+    assert.equal((await emp('/admin/mail-settings', { method: 'PUT', body: { host: 'x' } })).status, 403);
+
+    let r = await elodie('/admin/settings');
+    assert.equal(r.data.defaultValidator, id('elodie.cordonnier'));
+
+    // Inverser l'ordre : Marco en priorité, Elodie en second
+    r = await elodie('/admin/settings', {
+      method: 'PUT',
+      body: { defaultValidator: id('marco.morera'), defaultBackup: id('elodie.cordonnier'), appUrl: 'https://conges.example.test/' },
+    });
+    assert.equal(r.status, 200);
+    r = await emp('/validators');
+    assert.equal(r.data.defaultPrimary, id('marco.morera'));
+    assert.equal(r.data.defaultBackup, id('elodie.cordonnier'));
+
+    // Un salarié ne peut pas être valideur par défaut
+    r = await elodie('/admin/settings', { method: 'PUT', body: { defaultValidator: id('maud.taddei') } });
+    assert.equal(r.status, 400);
+
+    // Le lien de l'application figure dans les e-mails
+    db.prepare("UPDATE users SET email = 'maud@example.test' WHERE username = 'maud.taddei'").run();
+    sent.length = 0;
+    await emp('/requests', { method: 'POST', body: { type: 'cp', start_date: '2027-06-07', end_date: '2027-06-08' } });
+    const mail = sent.find((m) => m[0] === 'maud@example.test');
+    assert.match(mail[2], /https:\/\/conges\.example\.test\/#\/mes-demandes/);
+  } finally {
+    server.close();
+  }
+});
