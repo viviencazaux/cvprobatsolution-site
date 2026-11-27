@@ -112,7 +112,16 @@ function openDatabase(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// Mises à jour du schéma pour les bases déjà créées (aucune donnée n'est perdue).
+function migrate(db) {
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  const leaveCols = columns('leave_requests');
+  if (!leaveCols.includes('validator_id')) db.exec('ALTER TABLE leave_requests ADD COLUMN validator_id INTEGER REFERENCES users(id)');
+  if (!leaveCols.includes('backup_validator_id')) db.exec('ALTER TABLE leave_requests ADD COLUMN backup_validator_id INTEGER REFERENCES users(id)');
 }
 
 function transaction(db, fn) {

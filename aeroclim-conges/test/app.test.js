@@ -254,3 +254,82 @@ test('saisie de paie : préremplissage, enregistrement, clôture, export Excel',
     server.close();
   }
 });
+
+// ---------- Valideurs et notifications ----------
+test('choix des valideurs : notifications et e-mails à Elodie, Marco et au salarié', async () => {
+  const { db, server, base, passwords, sent } = await startServer();
+  try {
+    db.prepare("UPDATE users SET email = 'elodie@example.test' WHERE username = 'elodie.cordonnier'").run();
+    db.prepare("UPDATE users SET email = 'marco@example.test' WHERE username = 'marco.morera'").run();
+    db.prepare("UPDATE users SET email = 'tiago@example.test' WHERE username = 'tiago.borges'").run();
+    const id = (u) => db.prepare('SELECT id FROM users WHERE username = ?').get(u).id;
+
+    const emp = await loginAndSetPassword(base, 'tiago.borges', passwords['tiago.borges']);
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    const marco = await loginAndSetPassword(base, 'marco.morera', passwords['marco.morera']);
+
+    // Par défaut : Elodie en priorité, Marco en second
+    let r = await emp('/validators');
+    assert.equal(r.data.defaultPrimary, id('elodie.cordonnier'));
+    assert.equal(r.data.defaultBackup, id('marco.morera'));
+
+    // Même valideur deux fois : refusé
+    r = await emp('/requests', {
+      method: 'POST',
+      body: { type: 'cp', start_date: '2027-04-12', end_date: '2027-04-16', validator_id: id('elodie.cordonnier'), backup_validator_id: id('elodie.cordonnier') },
+    });
+    assert.equal(r.status, 400);
+    // Un salarié ne peut pas être choisi comme valideur
+    r = await emp('/requests', { method: 'POST', body: { type: 'cp', start_date: '2027-04-12', end_date: '2027-04-16', validator_id: id('adrien.achard') } });
+    assert.equal(r.status, 400);
+
+    sent.length = 0;
+    r = await emp('/requests', {
+      method: 'POST',
+      body: { type: 'cp', start_date: '2027-04-12', end_date: '2027-04-16', validator_id: id('elodie.cordonnier'), backup_validator_id: id('marco.morera') },
+    });
+    assert.equal(r.status, 201);
+    const reqId = r.data.request.id;
+    assert.equal(r.data.request.validator_id, id('elodie.cordonnier'));
+
+    // Notifications dans l'application
+    assert.match((await elodie('/notifications')).data[0].message, /à valider en priorité/);
+    assert.match((await marco('/notifications')).data[0].message, /second valideur/);
+    assert.match((await emp('/notifications')).data[0].message, /bien été envoyée.*Elodie CORDONNIER.*Marco MORERA/);
+    // E-mails aux adresses enregistrées
+    const to = sent.map((m) => m[0]).sort();
+    assert.deepEqual(to, ['elodie@example.test', 'marco@example.test', 'tiago@example.test']);
+
+    // Validation par Marco (second valideur) : le salarié et Elodie sont prévenus
+    sent.length = 0;
+    r = await marco(`/admin/requests/${reqId}/decide`, { method: 'POST', body: { decision: 'approved' } });
+    assert.equal(r.status, 200);
+    assert.match((await emp('/notifications')).data[0].message, /acceptée par Marco MORERA/);
+    assert.match((await elodie('/notifications')).data[0].message, /acceptée par Marco MORERA/);
+    assert.deepEqual(sent.map((m) => m[0]).sort(), ['elodie@example.test', 'tiago@example.test']);
+
+    // Mes demandes : noms des valideurs
+    r = await emp('/requests/mine');
+    assert.equal(r.data[0].validator_name, 'Elodie CORDONNIER');
+    assert.equal(r.data[0].backup_validator_name, 'Marco MORERA');
+  } finally {
+    server.close();
+  }
+});
+
+test('migration : une ancienne base reçoit les colonnes des valideurs', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aeroclim-')), 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE TABLE leave_requests (id INTEGER PRIMARY KEY, user_id INTEGER, type TEXT,
+    start_date TEXT, start_period TEXT, end_date TEXT, end_period TEXT, days REAL, comment TEXT, status TEXT, admin_comment TEXT,
+    decided_by INTEGER, decided_at TEXT, created_at TEXT)`);
+  old.close();
+  const db = openDatabase(file);
+  const cols = db.prepare('PRAGMA table_info(leave_requests)').all().map((c) => c.name);
+  assert.ok(cols.includes('validator_id') && cols.includes('backup_validator_id'));
+  db.close();
+});

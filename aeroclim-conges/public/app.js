@@ -388,6 +388,17 @@
           </div>
         </div>
         <div id="preview"></div>
+        ${isAdminEntry ? '' : `<div class="row" id="validators-row">
+          <div class="field">
+            <label for="validator_id">Valideur prioritaire</label>
+            <select id="validator_id" name="validator_id" required></select>
+          </div>
+          <div class="field">
+            <label for="backup_validator_id">Second valideur</label>
+            <select id="backup_validator_id" name="backup_validator_id"></select>
+            <div class="help">Prévenu en même temps, il peut valider si le premier est absent.</div>
+          </div>
+        </div>`}
         <div class="field">
           <label for="comment">Commentaire <span class="muted">(facultatif)</span></label>
           <textarea id="comment" name="comment" maxlength="500" placeholder="Précision pour les administrateurs…"></textarea>
@@ -407,6 +418,24 @@
     }
     const root = isAdminEntry ? $modal : main;
     const form = root.querySelector('#req-form');
+    if (!isAdminEntry) {
+      const v = await api('/validators');
+      const primarySel = form.querySelector('#validator_id');
+      const backupSel = form.querySelector('#backup_validator_id');
+      const opts = (selected) => v.validators.map((a) => `<option value="${a.id}" ${a.id === selected ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+      primarySel.innerHTML = opts(v.defaultPrimary);
+      backupSel.innerHTML = `<option value="">— Aucun —</option>${opts(v.defaultBackup)}`;
+      // Empêche de choisir deux fois la même personne
+      const syncBackup = () => {
+        [...backupSel.options].forEach((o) => (o.disabled = o.value && o.value === primarySel.value));
+        if (backupSel.value === primarySel.value) {
+          const other = v.validators.find((a) => String(a.id) !== primarySel.value);
+          backupSel.value = other ? String(other.id) : '';
+        }
+      };
+      primarySel.addEventListener('change', syncBackup);
+      syncBackup();
+    }
     const preview = root.querySelector('#preview');
     const submit = root.querySelector('#req-submit');
     let timer;
@@ -445,7 +474,7 @@
           route();
         } else {
           await api('/requests', { method: 'POST', body: formData(form) });
-          toast('Demande envoyée aux administrateurs.');
+          toast('Demande envoyée. Les valideurs ont été prévenus.');
           location.hash = '#/mes-demandes';
         }
       } catch (err) {
@@ -472,7 +501,7 @@
                     <td data-label="Type">${typeChip(r.type)}</td>
                     <td data-label="Période">${periodText(r)}<div class="muted small">Demandée le ${frDateTime(r.created_at)}</div></td>
                     <td class="num" data-label="Jours">${fmtDays(r.days)}</td>
-                    <td data-label="Statut">${statusBadge(r.status)}${r.decided_by_first ? `<div class="muted small">par ${esc(r.decided_by_first)} ${esc(r.decided_by_last)}</div>` : ''}</td>
+                    <td data-label="Statut">${statusBadge(r.status)}${r.decided_by_first ? `<div class="muted small">par ${esc(r.decided_by_first)} ${esc(r.decided_by_last)}</div>` : r.status === 'pending' && r.validator_name ? `<div class="muted small">Chez ${esc(r.validator_name)}${r.backup_validator_name ? ` (puis ${esc(r.backup_validator_name)})` : ''}</div>` : ''}</td>
                     <td data-label="Commentaires">${r.comment ? `<div>${esc(r.comment)}</div>` : ''}${r.admin_comment ? `<div class="small"><strong>Admin :</strong> ${esc(r.admin_comment)}</div>` : ''}</td>
                     <td>${canCancel ? `<button class="btn ghost small" data-cancel="${r.id}">Annuler</button>` : ''}</td>
                   </tr>`;
@@ -613,6 +642,17 @@
             </div>
             <button class="btn secondary" type="submit">Enregistrer</button>
           </form>
+          ${
+            u.role === 'admin'
+              ? `<div style="margin-top:18px">
+                  <h3>Notifications par e-mail</h3>
+                  ${state.me.mailEnabled
+                    ? '<div class="alert success small">L\'envoi d\'e-mails est configuré.</div>'
+                    : '<div class="alert warning small">L\'envoi d\'e-mails n\'est pas encore configuré : les notifications restent visibles dans l\'application uniquement. Voir le fichier .env (paramètres SMTP).</div>'}
+                  <button class="btn ghost small" id="test-email" type="button">M'envoyer un e-mail de test</button>
+                </div>`
+              : ''
+          }
         </div>
         <div class="card">
           <h2>Changer mon mot de passe</h2>
@@ -620,6 +660,14 @@
         </div>
       </div>`;
     bindPasswordForm(main.querySelector('#pwd-form'), main.querySelector('#pwd-error'));
+    main.querySelector('#test-email')?.addEventListener('click', async () => {
+      try {
+        const r = await api('/admin/test-email', { method: 'POST' });
+        toast(`E-mail de test envoyé à ${r.to}.`);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
     main.querySelector('#email-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -661,14 +709,14 @@
             ? pending
                 .map(
                   (r) => `
-            <div class="request-card" data-id="${r.id}">
+            <div class="request-card ${r.validator_id === myId ? 'mine' : ''}" data-id="${r.id}">
               <div class="head">
                 <div>
                   <div class="who">${esc(r.first_name)} ${esc(r.last_name)}</div>
                   <div class="meta">${typeChip(r.type)} · ${periodText(r)} · <strong>${plural(r.days, 'jour')}</strong></div>
-                  <div class="meta">Demandée le ${frDateTime(r.created_at)}</div>
+                  <div class="meta">Demandée le ${frDateTime(r.created_at)}${r.validator_name ? ` · Valideur prioritaire : <strong>${esc(r.validator_name)}</strong>${r.backup_validator_name ? `, second : ${esc(r.backup_validator_name)}` : ''}` : ''}</div>
                 </div>
-                ${statusBadge(r.status)}
+                <div>${r.validator_id === myId ? '<span class="badge priority">À vous en priorité</span> ' : r.backup_validator_id === myId ? '<span class="badge second">Vous êtes second valideur</span> ' : ''}${statusBadge(r.status)}</div>
               </div>
               ${r.comment ? `<div class="comment">« ${esc(r.comment)} »</div>` : ''}
               ${(r.warnings || []).map((w) => `<div class="alert warning small" style="margin:10px 0 0">${esc(w)}</div>`).join('')}

@@ -6,6 +6,10 @@ const { createApp } = require('./src/app');
 const { createMailer } = require('./src/mailer');
 const { seedIfEmpty } = require('./src/seed');
 
+// Charge la configuration du fichier .env s'il existe (SMTP, URL de l'application…)
+const ENV_FILE = path.join(__dirname, '.env');
+if (require('node:fs').existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const DB_FILE = path.join(DATA_DIR, 'conges.db');

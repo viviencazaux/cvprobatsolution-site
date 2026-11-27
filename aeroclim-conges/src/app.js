@@ -105,6 +105,45 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     q.audit.run(userId, action, details ? JSON.stringify(details) : null);
   }
 
+  // ---------- Valideurs ----------
+  // Ordre de préférence par défaut : Elodie Cordonnier en priorité, Marco Morera en second.
+  const DEFAULT_VALIDATORS = ['elodie.cordonnier', 'marco.morera'];
+  const fullName = (u) => (u ? `${u.first_name} ${u.last_name}` : '');
+
+  function validatorsFor(user) {
+    const list = q.admins.all().filter((a) => a.id !== user.id);
+    const rank = (a) => {
+      const i = DEFAULT_VALIDATORS.indexOf(a.username);
+      return i === -1 ? 99 : i;
+    };
+    list.sort((a, b) => rank(a) - rank(b) || a.last_name.localeCompare(b.last_name));
+    return list;
+  }
+
+  function resolveValidators(user, body) {
+    const list = validatorsFor(user);
+    if (!list.length) fail(400, 'Aucun administrateur disponible pour valider la demande.');
+    const byId = (id) => list.find((a) => a.id === Number(id));
+    const primary = body?.validator_id ? byId(body.validator_id) : list[0];
+    if (!primary) fail(400, 'Valideur prioritaire invalide.');
+    let backup = null;
+    if (body?.backup_validator_id) {
+      backup = byId(body.backup_validator_id);
+      if (!backup) fail(400, 'Second valideur invalide.');
+    } else if (body?.backup_validator_id === undefined) {
+      backup = list.find((a) => a.id !== primary.id) || null;
+    }
+    if (backup && backup.id === primary.id) fail(400, 'Choisissez deux valideurs différents.');
+    return { primary, backup };
+  }
+
+  // Valideurs concernés par une demande (tous les admins pour les anciennes demandes sans valideur).
+  function requestValidators(r) {
+    const ids = [r.validator_id, r.backup_validator_id].filter(Boolean);
+    const list = ids.length ? ids.map((id) => q.userById.get(id)).filter((u) => u && u.active) : q.admins.all();
+    return list.filter((u) => u.id !== r.user_id);
+  }
+
   // ---------- Sessions ----------
   function createSession(res, userId) {
     const token = crypto.randomBytes(32).toString('hex');
@@ -196,6 +235,7 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
       balances: bal.computeBalances(db, req.user),
       unread,
       pendingToReview,
+      mailEnabled: Boolean(mailer?.enabled),
       today: cal.todayStr(),
     });
   });
@@ -219,6 +259,15 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Adresse e-mail invalide.');
     db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email || null, req.user.id);
     res.json({ user: publicUser(q.userById.get(req.user.id)) });
+  });
+
+  app.get('/api/validators', requireAuth, (req, res) => {
+    const list = validatorsFor(req.user);
+    res.json({
+      validators: list.map((a) => ({ id: a.id, name: fullName(a) })),
+      defaultPrimary: list[0]?.id || null,
+      defaultBackup: list[1]?.id || null,
+    });
   });
 
   // ---------- Référentiels ----------
@@ -295,8 +344,10 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
   app.get('/api/requests/mine', requireAuth, (req, res) => {
     const rows = db
       .prepare(
-        `SELECT r.*, d.first_name AS decided_by_first, d.last_name AS decided_by_last
+        `SELECT r.*, d.first_name AS decided_by_first, d.last_name AS decided_by_last,
+                v.first_name || ' ' || v.last_name AS validator_name, b.first_name || ' ' || b.last_name AS backup_validator_name
          FROM leave_requests r LEFT JOIN users d ON d.id = r.decided_by
+         LEFT JOIN users v ON v.id = r.validator_id LEFT JOIN users b ON b.id = r.backup_validator_id
          WHERE r.user_id = ? ORDER BY r.start_date DESC, r.id DESC`
       )
       .all(req.user.id);
@@ -307,20 +358,41 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const input = validateRequestInput(req.body);
     const overlap = findOverlap(req.user.id, input);
     if (overlap) fail(409, `Cette période chevauche une demande existante : ${describeRequest(overlap)}.`);
+    const { primary, backup } = resolveValidators(req.user, req.body);
     const { warnings } = buildWarnings(req.user, input);
     const info = db
       .prepare(
-        `INSERT INTO leave_requests (user_id, type, start_date, start_period, end_date, end_period, days, comment)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO leave_requests (user_id, type, start_date, start_period, end_date, end_period, days, comment,
+                                     validator_id, backup_validator_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(req.user.id, input.type, input.start_date, input.start_period, input.end_date, input.end_period, input.days, input.comment || null);
+      .run(req.user.id, input.type, input.start_date, input.start_period, input.end_date, input.end_period, input.days,
+        input.comment || null, primary.id, backup?.id || null);
     const created = q.requestById.get(info.lastInsertRowid);
-    audit(req.user.id, 'request_created', { id: created.id });
-    const name = `${req.user.first_name} ${req.user.last_name}`;
-    for (const admin of q.admins.all()) {
-      if (admin.id === req.user.id) continue;
-      notify(admin, `Nouvelle demande de ${name} : ${describeRequest(created)}.`, '#/admin/demandes', `Nouvelle demande de congés – ${name}`);
+    audit(req.user.id, 'request_created', { id: created.id, validator_id: primary.id, backup_validator_id: backup?.id || null });
+    const name = fullName(req.user);
+    const what = describeRequest(created);
+    const note = created.comment ? ` Commentaire : « ${created.comment} »` : '';
+    notify(
+      primary,
+      `Nouvelle demande de ${name} à valider en priorité : ${what}.${backup ? ` (Second valideur : ${fullName(backup)}.)` : ''}${note}`,
+      '#/admin/demandes',
+      `[À valider] Demande de congés de ${name}`
+    );
+    if (backup) {
+      notify(
+        backup,
+        `Nouvelle demande de ${name} (vous êtes second valideur, ${fullName(primary)} en priorité) : ${what}.${note}`,
+        '#/admin/demandes',
+        `[Second valideur] Demande de congés de ${name}`
+      );
     }
+    notify(
+      req.user,
+      `Votre demande a bien été envoyée : ${what}. Valideur prioritaire : ${fullName(primary)}${backup ? `, second valideur : ${fullName(backup)}` : ''}.`,
+      '#/mes-demandes',
+      'Votre demande de congés a bien été envoyée'
+    );
     res.status(201).json({ request: created, warnings });
   });
 
@@ -333,11 +405,11 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     }
     db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(r.id);
     audit(req.user.id, 'request_cancelled', { id: r.id });
-    const name = `${req.user.first_name} ${req.user.last_name}`;
-    for (const admin of q.admins.all()) {
-      if (admin.id === req.user.id) continue;
-      notify(admin, `${name} a annulé sa demande : ${describeRequest(r)}.`, '#/admin/demandes', `Annulation de congés – ${name}`);
+    const name = fullName(req.user);
+    for (const v of requestValidators(r)) {
+      notify(v, `${name} a annulé sa demande : ${describeRequest(r)}.`, '#/admin/demandes', `Annulation de congés – ${name}`);
     }
+    notify(req.user, `Vous avez annulé votre demande : ${describeRequest(r)}.`, '#/mes-demandes', 'Annulation de votre demande de congés');
     res.json({ ok: true });
   });
 
@@ -402,13 +474,18 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const rows = db
       .prepare(
         `SELECT r.*, u.first_name, u.last_name, u.username,
-                d.first_name AS decided_by_first, d.last_name AS decided_by_last
+                d.first_name AS decided_by_first, d.last_name AS decided_by_last,
+                v.first_name || ' ' || v.last_name AS validator_name, b.first_name || ' ' || b.last_name AS backup_validator_name
          FROM leave_requests r JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by
+         LEFT JOIN users v ON v.id = r.validator_id LEFT JOIN users b ON b.id = r.backup_validator_id
          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-         ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.start_date DESC, r.id DESC
+         ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,
+                  CASE WHEN r.status = 'pending' AND r.validator_id = ? THEN 0
+                       WHEN r.status = 'pending' AND r.backup_validator_id = ? THEN 1 ELSE 2 END,
+                  r.start_date DESC, r.id DESC
          LIMIT 1000`
       )
-      .all(...params);
+      .all(...params, req.user.id, req.user.id);
     // Pour les demandes en attente : solde disponible et collègues absents sur la même période
     const enriched = rows.map((r) => {
       if (r.status !== 'pending') return r;
@@ -452,6 +529,16 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
       '#/mes-demandes',
       `Votre demande de congés a été ${label}`
     );
+    // Prévient l'autre valideur que la demande est traitée
+    for (const v of requestValidators(r)) {
+      if (v.id === req.user.id) continue;
+      notify(
+        v,
+        `La demande de ${fullName(employee)} (${describeRequest(r)}) a été ${label} par ${fullName(req.user)}.${comment ? ` Commentaire : ${comment}` : ''}`,
+        '#/admin/demandes',
+        `Demande de ${fullName(employee)} ${label}`
+      );
+    }
     res.json({ request: q.requestById.get(r.id) });
   });
 
@@ -473,6 +560,14 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     audit(req.user.id, 'request_created_by_admin', { id: created.id, user_id: employee.id });
     notify(employee, `Une absence a été enregistrée pour vous : ${describeRequest(created)}.`, '#/mes-demandes', 'Absence enregistrée');
     res.status(201).json({ request: created });
+  });
+
+  // Envoi d'un e-mail de test à l'adresse de l'administrateur connecté
+  admin.post('/test-email', async (req, res) => {
+    if (!req.user.email) fail(400, "Renseignez d'abord votre adresse e-mail dans « Mon profil ».");
+    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas configuré (paramètres SMTP dans le fichier .env).");
+    await mailer.send(req.user.email, 'Test – AEROCLIM Congés', `Bonjour ${req.user.first_name},\n\nCet e-mail confirme que l'envoi des notifications fonctionne.\n\nAEROCLIM – Gestion des congés`, { throwOnError: true });
+    res.json({ ok: true, to: req.user.email });
   });
 
   // ---------- Salariés ----------

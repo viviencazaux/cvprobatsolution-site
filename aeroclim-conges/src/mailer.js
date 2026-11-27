@@ -20,7 +20,7 @@ function createMailer(env = process.env, log = console.log) {
 
   return {
     enabled: Boolean(transport),
-    async send(to, subject, text) {
+    async send(to, subject, text, { throwOnError = false } = {}) {
       if (!to) return;
       if (!transport) {
         log(`[mail désactivé] À: ${to} | ${subject}`);
@@ -28,8 +28,14 @@ function createMailer(env = process.env, log = console.log) {
       }
       try {
         await transport.sendMail({ from, to, subject, text });
+        log(`[mail] envoyé à ${to} : ${subject}`);
       } catch (err) {
         log(`[mail] échec d'envoi à ${to} : ${err.message}`);
+        if (throwOnError) {
+          const e = new Error(`Échec de l'envoi : ${err.message}`);
+          e.status = 400;
+          throw e;
+        }
       }
     },
   };

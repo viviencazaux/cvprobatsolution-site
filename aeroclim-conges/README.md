@@ -10,7 +10,11 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Calcul automatique en jours ouvrés (hors week-ends et jours fériés français), avertissement en cas de solde insuffisant
 - Suivi et annulation de ses demandes
 - Planning partagé de l'équipe (les collègues voient « Absent », sans le motif)
-- Notifications dans l'application et par e-mail (si le salarié renseigne son adresse)
+- Choix des valideurs à chaque demande : valideur prioritaire (Elodie Cordonnier par défaut) et second valideur
+  (Marco Morera par défaut)
+- Notifications dans l'application **et par e-mail** à l'adresse enregistrée dans l'application : les deux valideurs
+  reçoivent la demande, le salarié reçoit une confirmation d'envoi puis la décision ; l'autre valideur est prévenu
+  quand la demande a été traitée
 
 **Pour les administrateurs** (Elodie Cordonnier, Marco Morera)
 - Validation ou refus des demandes (motif obligatoire en cas de refus), avec le solde du salarié et la liste des collègues déjà absents
@@ -35,6 +39,13 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - **Congés payés** : 25 jours ouvrés par an (modifiable par salarié), acquis à raison de 2,08 j par mois travaillé sur la période de référence du 1er juin au 31 mai. Les jours acquis sur une période se prennent du 1er juin suivant au 31 mai de l'année d'après. La pose par anticipation est possible (avertissement affiché à l'admin).
 - **RTT** : nombre de jours par an défini pour chaque salarié (0 par défaut), à utiliser dans l'année civile.
 - **Mise en service** : sans date d'entrée renseignée, le salarié est considéré comme présent sur toute la période. **Pensez à saisir les soldes actuels de chacun** (fiche salarié → « Corriger un solde ») pour partir des bons chiffres.
+
+## Envoi des e-mails
+
+Les e-mails partent vers l'adresse renseignée pour chaque personne (fiche salarié ou page « Mon profil »).
+Pour activer l'envoi, copiez `.env.example` en `.env` à côté de `server.js` et remplissez les paramètres SMTP
+de la boîte d'envoi (par exemple une adresse e-mail OVH), puis relancez l'application. Un administrateur peut
+vérifier la configuration depuis « Mon profil » → « M'envoyer un e-mail de test ».
 
 ## Lancer en local
 

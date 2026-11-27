@@ -322,3 +322,8 @@ footer.app-footer { text-align: center; color: var(--muted); font-size: .78rem; 
   .topbar .brand span { display: none; }
   .topbar nav a { padding: 8px 10px; }
 }
+
+/* Valideurs */
+.badge.priority { background: var(--red); color: var(--white); }
+.badge.second { background: var(--black); color: var(--yellow); }
+.request-card.mine { border-left-color: var(--red); background: #fffafa; }
