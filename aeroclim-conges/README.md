@@ -61,7 +61,10 @@ Tests automatiques : `npm test`
 
 ### Outils de secours
 
+Sous Windows, `creer-admin-windows.bat` crée un compte administrateur avec le mot de passe de votre choix.
+
 ```bash
+node src/cli.js create-admin Prenom NOM            # crée un administrateur (mot de passe demandé)
 node src/cli.js list                              # liste des comptes
 node src/cli.js reset-password elodie.cordonnier  # nouveau mot de passe provisoire
 ```
