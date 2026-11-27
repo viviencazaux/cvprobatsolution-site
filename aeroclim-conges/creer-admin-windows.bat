@@ -17,4 +17,10 @@ echo.
 echo Choisissez le mot de passe (au moins 8 caracteres, une lettre et un chiffre).
 node --no-warnings=ExperimentalWarning src\cli.js create-admin "%PRENOM%" "%NOM%"
 echo.
+echo Base de donnees utilisee : %~dp0data\conges.db
+echo Comptes administrateurs :
+node --no-warnings=ExperimentalWarning src\cli.js admins
+echo.
+echo IMPORTANT : lancez l'application avec demarrer-windows.bat de CE MEME dossier.
+echo.
 pause

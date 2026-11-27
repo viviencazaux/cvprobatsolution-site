@@ -16,6 +16,7 @@ if not exist node_modules (
 echo.
 echo L'application va s'ouvrir dans votre navigateur : http://localhost:3000
 echo Les identifiants provisoires sont dans le dossier data\identifiants-initiaux.csv
+echo Base de donnees utilisee : %~dp0data\conges.db
 echo Laissez cette fenetre ouverte pendant l'utilisation. Fermez-la pour arreter l'application.
 echo.
 start "" http://localhost:3000

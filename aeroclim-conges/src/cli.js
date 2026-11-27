@@ -71,12 +71,15 @@ async function main() {
       db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, active = 1 WHERE id = ?').run(bcrypt.hashSync(password, 10), user.id);
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
       console.log(`Nouveau mot de passe provisoire pour ${user.username} : ${password}`);
+    } else if (command === 'admins') {
+      const admins = db.prepare("SELECT username, first_name, last_name, active FROM users WHERE role = 'admin' ORDER BY last_name").all();
+      for (const u of admins) console.log(`  - ${u.username} (${u.first_name} ${u.last_name})${u.active ? '' : ' [désactivé]'}`);
     } else if (command === 'list') {
       for (const u of db.prepare('SELECT username, first_name, last_name, role, active FROM users ORDER BY last_name').all()) {
         console.log(`${u.username.padEnd(36)} ${u.last_name} ${u.first_name}${u.role === 'admin' ? ' [admin]' : ''}${u.active ? '' : ' (désactivé)'}`);
       }
     } else {
-      console.log('Usage : node src/cli.js create-admin <Prénom> <NOM> | reset-password <identifiant> | list');
+      console.log('Usage : node src/cli.js create-admin <Prénom> <NOM> | reset-password <identifiant> | admins | list');
     }
   } finally {
     db.close();
