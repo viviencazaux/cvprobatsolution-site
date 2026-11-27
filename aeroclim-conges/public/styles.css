@@ -327,3 +327,14 @@ footer.app-footer { text-align: center; color: var(--muted); font-size: .78rem; 
 .badge.priority { background: var(--red); color: var(--white); }
 .badge.second { background: var(--black); color: var(--yellow); }
 .request-card.mine { border-left-color: var(--red); background: #fffafa; }
+
+/* Saisie des e-mails dans la liste des salariés */
+.email-cell { display: flex; align-items: center; gap: 6px; }
+.filters .checkbox input { min-width: 0; width: auto; }
+.email-input { text-align: left; min-width: 230px; padding: 6px 9px; font-size: .88rem; border-radius: 7px; }
+.email-input.empty { border-style: dashed; background: var(--yellow-soft); }
+.email-input.invalid { border-color: var(--red); background: var(--red-soft); }
+.email-state { width: 16px; font-weight: 800; text-align: center; }
+.email-state.ok { color: var(--green); }
+.email-state.err { color: var(--red); }
+@media (max-width: 860px) { .email-input { min-width: 0; width: 100%; } }

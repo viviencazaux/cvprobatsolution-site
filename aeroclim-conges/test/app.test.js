@@ -333,3 +333,28 @@ test('migration : une ancienne base reçoit les colonnes des valideurs', () => {
   assert.ok(cols.includes('validator_id') && cols.includes('backup_validator_id'));
   db.close();
 });
+
+test('saisie de l’adresse e-mail d’un salarié par un administrateur', async () => {
+  const { db, server, base, passwords } = await startServer();
+  try {
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    const user = db.prepare("SELECT * FROM users WHERE username = 'brian.forest'").get();
+    let r = await elodie(`/admin/users/${user.id}`, { method: 'PUT', body: { email: 'pas-une-adresse' } });
+    assert.equal(r.status, 400);
+    r = await elodie(`/admin/users/${user.id}`, { method: 'PUT', body: { email: 'brian@example.test' } });
+    assert.equal(r.status, 200);
+    const after = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    assert.equal(after.email, 'brian@example.test');
+    // Les autres informations ne changent pas
+    assert.equal(after.role, user.role);
+    assert.equal(after.cp_days_per_year, user.cp_days_per_year);
+    assert.equal(after.active, 1);
+    r = await elodie('/admin/users');
+    assert.equal(r.data.find((u) => u.id === user.id).email, 'brian@example.test');
+    // Suppression de l'adresse
+    r = await elodie(`/admin/users/${user.id}`, { method: 'PUT', body: { email: '' } });
+    assert.equal(db.prepare('SELECT email FROM users WHERE id = ?').get(user.id).email, null);
+  } finally {
+    server.close();
+  }
+});

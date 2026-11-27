@@ -810,16 +810,25 @@
   async function pageAdminUsers(main) {
     const users = await api('/admin/users');
     const search = main.dataset.search || '';
-    const filtered = users.filter((u) => `${u.last_name} ${u.first_name} ${u.username}`.toLowerCase().includes(search.toLowerCase()));
+    const onlyMissing = main.dataset.onlyMissing === '1';
+    const filtered = users.filter(
+      (u) =>
+        `${u.last_name} ${u.first_name} ${u.username} ${u.email || ''}`.toLowerCase().includes(search.toLowerCase()) &&
+        (!onlyMissing || (u.active && !u.email))
+    );
     main.innerHTML = `
       <div class="page-head">
         <h1>Salariés <span class="muted" style="font-size:1rem">(${users.filter((u) => u.active).length} actifs)</span></h1>
         <div class="actions"><button class="btn" id="add-user">+ Ajouter un salarié</button></div>
       </div>
       <div class="card">
-        <div class="filters"><input type="search" id="search" placeholder="Rechercher un salarié…" value="${esc(search)}" style="min-width:260px"></div>
+        <div id="email-summary"></div>
+        <div class="filters">
+          <input type="search" id="search" placeholder="Rechercher un salarié ou une adresse…" value="${esc(search)}" style="min-width:260px">
+          <label class="checkbox small"><input type="checkbox" id="only-missing" ${onlyMissing ? 'checked' : ''}> Seulement les salariés sans e-mail</label>
+        </div>
         <div class="table-wrap"><table class="responsive">
-          <thead><tr><th>Salarié</th><th>Identifiant</th><th>CP à prendre</th><th>CP en acquisition</th><th>RTT</th><th>En attente</th><th></th></tr></thead>
+          <thead><tr><th>Salarié</th><th>Identifiant</th><th>E-mail</th><th>CP à prendre</th><th>CP en acquisition</th><th>RTT</th><th>En attente</th><th></th></tr></thead>
           <tbody>${filtered
             .map((u) => {
               const b = u.balances;
@@ -827,6 +836,7 @@
               return `<tr class="${u.active ? '' : 'inactive'}">
                 <td data-label="Salarié"><strong>${esc(u.last_name)}</strong> ${esc(u.first_name)} ${u.role === 'admin' ? '<span class="badge admin">Admin</span>' : ''}${u.active ? '' : ' <span class="badge cancelled">Désactivé</span>'}${u.must_change_password ? '<div class="muted small">Jamais connecté / mot de passe provisoire</div>' : ''}</td>
                 <td data-label="Identifiant"><code>${esc(u.username)}</code></td>
+                <td data-label="E-mail"><div class="email-cell"><input type="email" class="email-input ${u.email ? '' : 'empty'}" data-email="${u.id}" value="${esc(u.email || '')}" placeholder="Ajouter une adresse…" aria-label="Adresse e-mail de ${esc(u.first_name)} ${esc(u.last_name)}" autocomplete="off" spellcheck="false"><span class="email-state" aria-hidden="true"></span></div></td>
                 <td class="num" data-label="CP à prendre">${fmtDays(b.cpCurrent.remaining)}</td>
                 <td class="num" data-label="CP en acquisition">${fmtDays(b.cpNext.acquired + b.cpNext.adjustments - b.cpNext.taken)}</td>
                 <td class="num" data-label="RTT">${fmtDays(b.rtt.remaining)}</td>
@@ -849,6 +859,63 @@
       }, 200);
     });
     main.querySelector('#add-user').addEventListener('click', () => userForm(null, main));
+    main.querySelector('#only-missing').addEventListener('change', (e) => {
+      main.dataset.onlyMissing = e.target.checked ? '1' : '0';
+      pageAdminUsers(main);
+    });
+    const renderEmailSummary = () => {
+      const n = users.filter((u) => u.active && !u.email).length;
+      main.querySelector('#email-summary').innerHTML = n
+        ? `<div class="alert warning small"><strong>${n} salarié(s) actif(s) sans adresse e-mail</strong> : ils ne recevront les notifications que dans l'application. Saisissez les adresses directement dans la colonne « E-mail » ci-dessous (validez avec Entrée).</div>`
+        : '<div class="alert success small">Tous les salariés actifs ont une adresse e-mail : ils recevront les notifications par e-mail.</div>';
+    };
+    renderEmailSummary();
+    // Saisie des adresses e-mail directement dans le tableau
+    main.querySelectorAll('[data-email]').forEach((input) => {
+      const user = users.find((x) => x.id === Number(input.dataset.email));
+      const state = input.parentElement.querySelector('.email-state');
+      let saved = user.email || '';
+      const save = async () => {
+        const value = input.value.trim();
+        input.value = value;
+        if (value === saved) return;
+        if (!input.checkValidity()) {
+          input.classList.add('invalid');
+          state.textContent = '✕';
+          state.className = 'email-state err';
+          toast(`Adresse e-mail invalide pour ${user.first_name} ${user.last_name}.`, 'error');
+          return;
+        }
+        state.textContent = '…';
+        state.className = 'email-state';
+        try {
+          await api(`/admin/users/${user.id}`, { method: 'PUT', body: { email: value } });
+          saved = value;
+          user.email = value || null;
+          input.classList.remove('invalid');
+          input.classList.toggle('empty', !value);
+          state.textContent = '✓';
+          state.className = 'email-state ok';
+          renderEmailSummary();
+          toast(value ? `Adresse enregistrée pour ${user.first_name} ${user.last_name}.` : `Adresse supprimée pour ${user.first_name} ${user.last_name}.`);
+        } catch (err) {
+          input.classList.add('invalid');
+          state.textContent = '✕';
+          state.className = 'email-state err';
+          toast(err.message, 'error');
+        }
+      };
+      input.addEventListener('change', save);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          input.blur();
+        } else if (e.key === 'Escape') {
+          input.value = saved;
+          input.blur();
+        }
+      });
+    });
     main.querySelectorAll('[data-edit]').forEach((b) =>
       b.addEventListener('click', () => userPanel(users.find((u) => u.id === Number(b.dataset.edit)), main))
     );

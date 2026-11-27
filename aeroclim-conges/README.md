@@ -21,6 +21,8 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Un administrateur ne peut pas valider sa propre demande : c'est l'autre administrateur qui le fait
 - Saisie directe d'une absence (ex. arrêt maladie), annulation d'une absence acceptée
 - Gestion des salariés : ajout, modification, désactivation, rôle, date d'entrée, droits CP/RTT
+- Adresses e-mail visibles et saisissables directement dans la liste des salariés, avec le nombre de salariés
+  sans adresse et un filtre pour les retrouver
 - Réinitialisation des mots de passe
 - Corrections de solde (reprise des soldes existants, report, erreur)
 - Export CSV (ouvrable dans Excel) de toutes les absences d'une année
