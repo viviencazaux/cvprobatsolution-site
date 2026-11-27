@@ -98,6 +98,11 @@ CREATE TABLE IF NOT EXISTS payroll_entries (
   PRIMARY KEY (month, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER,

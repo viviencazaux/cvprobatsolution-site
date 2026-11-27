@@ -358,3 +358,98 @@ test('saisie de l’adresse e-mail d’un salarié par un administrateur', async
     server.close();
   }
 });
+
+// ---------- Envoi réel d'e-mails (serveur SMTP local de test) ----------
+function startFakeSmtp() {
+  const net = require('node:net');
+  const received = [];
+  const server = net.createServer((sock) => {
+    let data = false;
+    let buf = '';
+    let mail = { from: '', to: [], body: '' };
+    sock.write('220 test ESMTP\r\n');
+    sock.on('data', (chunk) => {
+      buf += chunk.toString();
+      let i;
+      while ((i = buf.indexOf('\r\n')) !== -1) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (data) {
+          if (line === '.') {
+            data = false;
+            received.push(mail);
+            mail = { from: '', to: [], body: '' };
+            sock.write('250 OK\r\n');
+          } else mail.body += line + '\n';
+          continue;
+        }
+        const cmd = line.slice(0, 4).toUpperCase();
+        if (cmd === 'EHLO' || cmd === 'HELO') sock.write('250-test\r\n250 AUTH PLAIN LOGIN\r\n');
+        else if (cmd === 'AUTH') sock.write(line.includes('PLAIN') ? '235 OK\r\n' : '334 VXNlcm5hbWU6\r\n');
+        else if (cmd === 'MAIL') { mail.from = line; sock.write('250 OK\r\n'); }
+        else if (cmd === 'RCPT') { mail.to.push(line); sock.write('250 OK\r\n'); }
+        else if (cmd === 'DATA') { data = true; sock.write('354 go\r\n'); }
+        else if (cmd === 'QUIT') { sock.end('221 bye\r\n'); }
+        else if (cmd === 'RSET' || cmd === 'NOOP') sock.write('250 OK\r\n');
+        else sock.write('235 OK\r\n');
+      }
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, received })));
+}
+
+test('paramètres e-mail saisis dans l’application : envoi réel des notifications', async () => {
+  const { createMailer } = require('../src/mailer');
+  const smtp = await startFakeSmtp();
+  const db = openDatabase(':memory:');
+  const lines = seedIfEmpty(db, null, () => {});
+  const passwords = Object.fromEntries(lines.slice(1).map((l) => l.split(';')).map((c) => [c[2], c[3]]));
+  const mailer = createMailer({ env: {}, db, log: () => {} });
+  const app = createApp({ db, mailer });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    let r = await elodie('/admin/mail-settings');
+    assert.equal(r.data.enabled, false);
+    r = await elodie('/admin/test-email', { method: 'POST', body: { to: 'x@example.test' } });
+    assert.equal(r.status, 400);
+
+    r = await elodie('/admin/mail-settings', {
+      method: 'PUT',
+      body: { host: '127.0.0.1', port: smtp.port, secure: false, user: 'conges@example.test', password: 'secret-de-test', from: '' },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.enabled, true);
+    assert.equal(r.data.settings.hasPassword, true);
+    assert.equal(r.data.settings.password, undefined, 'le mot de passe n’est jamais renvoyé');
+
+    r = await elodie('/admin/test-email', { method: 'POST', body: { to: 'destinataire@example.test' } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(smtp.received.length, 1);
+    assert.match(smtp.received[0].to[0], /destinataire@example\.test/);
+    assert.match(smtp.received[0].from, /conges@example\.test/);
+
+    // Une demande de congés envoie un e-mail au valideur et au salarié
+    db.prepare("UPDATE users SET email = 'elodie@example.test' WHERE username = 'elodie.cordonnier'").run();
+    db.prepare("UPDATE users SET email = 'enzo@example.test' WHERE username = 'enzo.garrigos'").run();
+    const emp = await loginAndSetPassword(base, 'enzo.garrigos', passwords['enzo.garrigos']);
+    r = await emp('/requests', { method: 'POST', body: { type: 'cp', start_date: '2027-05-03', end_date: '2027-05-04' } });
+    assert.equal(r.status, 201);
+    await new Promise((res) => setTimeout(res, 500));
+    const recipients = smtp.received.slice(1).map((m) => m.to.join(',')).join(' ');
+    assert.match(recipients, /elodie@example\.test/);
+    assert.match(recipients, /enzo@example\.test/);
+
+    // Mauvais serveur : message d'erreur compréhensible
+    await elodie('/admin/mail-settings', { method: 'PUT', body: { host: '127.0.0.1', port: 1, secure: false, user: 'conges@example.test', password: '' } });
+    r = await elodie('/admin/test-email', { method: 'POST', body: { to: 'destinataire@example.test' } });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /Impossible de joindre le serveur/);
+  } finally {
+    server.close();
+    smtp.server.close();
+  }
+});

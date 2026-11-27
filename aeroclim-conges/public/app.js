@@ -334,6 +334,7 @@
         <div><h1>Bonjour ${esc(me.user.first_name)}</h1><div class="muted">${esc(frDateLong(today))}</div></div>
         <div class="actions"><a class="btn" href="#/nouvelle-demande">+ Nouvelle demande</a></div>
       </div>
+      ${me.user.role === 'admin' && !me.mailEnabled ? '<div class="alert error"><strong>Les e-mails de notification ne partent pas encore.</strong> <a href="#/profil">Configurer l\'envoi des e-mails</a> (Mon profil &gt; Paramètres d\'envoi des e-mails).</div>' : ''}
       ${me.user.role === 'admin' && me.pendingToReview ? `<div class="alert warning"><strong>${me.pendingToReview} demande(s)</strong> en attente de votre validation. <a href="#/admin/demandes">Les traiter</a></div>` : ''}
       ${balanceCards(me.balances)}
       <div class="card" style="margin-top:20px">
@@ -642,32 +643,15 @@
             </div>
             <button class="btn secondary" type="submit">Enregistrer</button>
           </form>
-          ${
-            u.role === 'admin'
-              ? `<div style="margin-top:18px">
-                  <h3>Notifications par e-mail</h3>
-                  ${state.me.mailEnabled
-                    ? '<div class="alert success small">L\'envoi d\'e-mails est configuré.</div>'
-                    : '<div class="alert warning small">L\'envoi d\'e-mails n\'est pas encore configuré : les notifications restent visibles dans l\'application uniquement. Voir le fichier .env (paramètres SMTP).</div>'}
-                  <button class="btn ghost small" id="test-email" type="button">M'envoyer un e-mail de test</button>
-                </div>`
-              : ''
-          }
         </div>
         <div class="card">
           <h2>Changer mon mot de passe</h2>
           <form id="pwd-form"><div id="pwd-error"></div>${passwordFields()}<button class="btn" type="submit">Modifier le mot de passe</button></form>
         </div>
-      </div>`;
+      </div>
+      ${u.role === 'admin' ? '<div class="card" id="mail-card"></div>' : ''}`;
     bindPasswordForm(main.querySelector('#pwd-form'), main.querySelector('#pwd-error'));
-    main.querySelector('#test-email')?.addEventListener('click', async () => {
-      try {
-        const r = await api('/admin/test-email', { method: 'POST' });
-        toast(`E-mail de test envoyé à ${r.to}.`);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    });
+    if (u.role === 'admin') renderMailSettings(main.querySelector('#mail-card'));
     main.querySelector('#email-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -676,6 +660,102 @@
         main.querySelector('#email-msg').innerHTML = '<div class="alert success">Adresse enregistrée.</div>';
       } catch (err) {
         main.querySelector('#email-msg').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  // ---------------- Administration : paramètres d'envoi des e-mails ----------------
+  const MAIL_PRESETS = {
+    ovh: { label: 'Adresse e-mail OVH (ex. conges@aeroclim.fr)', host: 'ssl0.ovh.net', port: 465, secure: true },
+    gmail: { label: 'Gmail (mot de passe d\'application obligatoire)', host: 'smtp.gmail.com', port: 465, secure: true },
+    other: { label: 'Autre fournisseur', host: '', port: 587, secure: false },
+  };
+
+  async function renderMailSettings(card) {
+    const data = await api('/admin/mail-settings');
+    const st = data.settings || {};
+    const preset = Object.entries(MAIL_PRESETS).find(([k, p]) => k !== 'other' && p.host === st.host)?.[0] || (st.host ? 'other' : 'ovh');
+    const p0 = st.host ? st : MAIL_PRESETS[preset];
+    card.innerHTML = `
+      <h2>Paramètres d'envoi des e-mails</h2>
+      ${
+        data.enabled
+          ? `<div class="alert success small">Envoi configuré avec <strong>${esc(st.user || st.host)}</strong>${data.source === 'env' ? ' (fichier .env)' : ''}. Faites un test ci-dessous pour vérifier.</div>`
+          : '<div class="alert warning small"><strong>Les e-mails ne partent pas encore.</strong> Renseignez ci-dessous la boîte e-mail qui enverra les notifications, enregistrez, puis faites un test.</div>'
+      }
+      <form id="mail-form">
+        <div id="mail-msg"></div>
+        <div class="field">
+          <label for="m-preset">Fournisseur de la boîte d'envoi</label>
+          <select id="m-preset">${Object.entries(MAIL_PRESETS).map(([k, p]) => `<option value="${k}" ${k === preset ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+        </div>
+        <div class="row">
+          <div class="field"><label for="m-user">Adresse de la boîte d'envoi</label><input id="m-user" name="user" type="email" value="${esc(st.user || '')}" placeholder="conges@aeroclim.fr" required autocomplete="off"></div>
+          <div class="field"><label for="m-pass">Mot de passe de cette boîte</label><input id="m-pass" name="password" type="password" autocomplete="new-password" placeholder="${st.hasPassword ? '•••••••• (inchangé si vide)' : ''}" ${st.hasPassword ? '' : 'required'}></div>
+        </div>
+        <details ${preset === 'other' ? 'open' : ''}>
+          <summary class="small muted" style="cursor:pointer;margin-bottom:10px">Réglages avancés (serveur, port, sécurité, expéditeur)</summary>
+          <div class="row">
+            <div class="field"><label for="m-host">Serveur SMTP</label><input id="m-host" name="host" value="${esc(p0.host || '')}" required></div>
+            <div class="field"><label for="m-port">Port</label><input id="m-port" name="port" type="number" value="${esc(p0.port || 587)}" required></div>
+          </div>
+          <label class="checkbox small" style="margin-bottom:12px"><input type="checkbox" id="m-secure" name="secure" ${p0.secure ? 'checked' : ''}> Connexion SSL (port 465) – décocher pour STARTTLS (port 587)</label>
+          <div class="field"><label for="m-from">Nom affiché de l'expéditeur <span class="muted">(facultatif)</span></label><input id="m-from" name="from" value="${esc(st.from || '')}" placeholder="AEROCLIM Congés <conges@aeroclim.fr>"></div>
+        </details>
+        <div class="filters">
+          <button class="btn secondary" type="submit">Enregistrer les paramètres</button>
+          ${data.source === 'app' ? '<button class="btn ghost small" type="button" id="mail-clear">Effacer</button>' : ''}
+        </div>
+      </form>
+      <h3 style="margin-top:8px">Tester l'envoi</h3>
+      <div class="filters">
+        <input type="email" id="m-test-to" placeholder="adresse de destination du test" value="${esc(state.me.user.email || '')}" style="min-width:280px">
+        <button class="btn yellow" type="button" id="mail-test">Envoyer un e-mail de test</button>
+      </div>
+      <div id="mail-test-msg"></div>`;
+
+    const form = card.querySelector('#mail-form');
+    const msg = card.querySelector('#mail-msg');
+    card.querySelector('#m-preset').addEventListener('change', (e) => {
+      const p = MAIL_PRESETS[e.target.value];
+      if (e.target.value !== 'other') {
+        form.host.value = p.host;
+        form.port.value = p.port;
+        form.secure.checked = p.secure;
+      } else {
+        card.querySelector('details').open = true;
+      }
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/admin/mail-settings', {
+          method: 'PUT',
+          body: { host: form.host.value, port: Number(form.port.value), secure: form.secure.checked, user: form.user.value, password: form.password.value, from: form.from.value },
+        });
+        toast('Paramètres enregistrés. Faites un test d\'envoi.');
+        state.me.mailEnabled = true;
+        renderMailSettings(card);
+      } catch (err) {
+        msg.innerHTML = `<div class="alert error small">${esc(err.message)}</div>`;
+      }
+    });
+    card.querySelector('#mail-clear')?.addEventListener('click', async () => {
+      if (!confirm('Effacer les paramètres d\'envoi des e-mails ?')) return;
+      await api('/admin/mail-settings', { method: 'DELETE' });
+      renderMailSettings(card);
+    });
+    card.querySelector('#mail-test').addEventListener('click', async (e) => {
+      const out = card.querySelector('#mail-test-msg');
+      e.target.disabled = true;
+      out.innerHTML = '<div class="alert info small">Envoi en cours… (jusqu\'à 20 secondes)</div>';
+      try {
+        const r = await api('/admin/test-email', { method: 'POST', body: { to: card.querySelector('#m-test-to').value } });
+        out.innerHTML = `<div class="alert success small">E-mail de test envoyé à <strong>${esc(r.to)}</strong>. Vérifiez la boîte de réception (et les courriers indésirables).</div>`;
+      } catch (err) {
+        out.innerHTML = `<div class="alert error small"><strong>Échec de l'envoi.</strong> ${esc(err.message)}</div>`;
+      } finally {
+        e.target.disabled = false;
       }
     });
   }

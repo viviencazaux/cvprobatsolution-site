@@ -44,10 +44,11 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 
 ## Envoi des e-mails
 
-Les e-mails partent vers l'adresse renseignée pour chaque personne (fiche salarié ou page « Mon profil »).
-Pour activer l'envoi, copiez `.env.example` en `.env` à côté de `server.js` et remplissez les paramètres SMTP
-de la boîte d'envoi (par exemple une adresse e-mail OVH), puis relancez l'application. Un administrateur peut
-vérifier la configuration depuis « Mon profil » → « M'envoyer un e-mail de test ».
+Les e-mails partent vers l'adresse renseignée pour chaque personne (liste des salariés ou page « Mon profil »).
+Pour activer l'envoi, un administrateur ouvre **Mon profil → Paramètres d'envoi des e-mails**, choisit le
+fournisseur (OVH, Gmail…), saisit l'adresse et le mot de passe de la boîte qui enverra les notifications,
+enregistre puis clique sur « Envoyer un e-mail de test ». En cas d'échec, la cause est indiquée (mot de passe
+refusé, serveur injoignable…). Il est aussi possible d'utiliser un fichier `.env` (voir `.env.example`).
 
 ## Lancer en local
 

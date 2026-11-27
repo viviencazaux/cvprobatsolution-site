@@ -562,12 +562,47 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     res.status(201).json({ request: created });
   });
 
-  // Envoi d'un e-mail de test à l'adresse de l'administrateur connecté
+  // ---------- Paramètres d'envoi des e-mails ----------
+  admin.get('/mail-settings', (_req, res) => {
+    res.json({ enabled: Boolean(mailer?.enabled), source: mailer?.source || null, settings: mailer?.publicSettings?.() || null });
+  });
+
+  admin.put('/mail-settings', (req, res) => {
+    if (!mailer?.saveSettings) fail(500, 'Configuration indisponible.');
+    const host = String(req.body?.host || '').trim();
+    const port = Number(req.body?.port);
+    const user = String(req.body?.user || '').trim();
+    const password = String(req.body?.password || '');
+    const from = String(req.body?.from || '').trim();
+    if (!/^[a-z0-9.-]+$/i.test(host)) fail(400, 'Serveur SMTP invalide (ex. ssl0.ovh.net).');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) fail(400, 'Port invalide (465 ou 587 en général).');
+    if (user && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user) && !/^[\w.-]+$/.test(user)) fail(400, 'Identifiant de la boîte invalide.');
+    mailer.saveSettings({ host, port, secure: Boolean(req.body?.secure), user, ...(password ? { password } : {}), from });
+    audit(req.user.id, 'mail_settings_updated', { host, port, user });
+    res.json({ enabled: mailer.enabled, source: mailer.source, settings: mailer.publicSettings() });
+  });
+
+  admin.delete('/mail-settings', (req, res) => {
+    mailer?.clearSettings?.();
+    audit(req.user.id, 'mail_settings_cleared');
+    res.json({ enabled: Boolean(mailer?.enabled), source: mailer?.source || null, settings: mailer?.publicSettings?.() || null });
+  });
+
+  // Envoi d'un e-mail de test (à l'adresse indiquée, ou à celle de l'administrateur connecté)
   admin.post('/test-email', async (req, res) => {
-    if (!req.user.email) fail(400, "Renseignez d'abord votre adresse e-mail dans « Mon profil ».");
-    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas configuré (paramètres SMTP dans le fichier .env).");
-    await mailer.send(req.user.email, 'Test – AEROCLIM Congés', `Bonjour ${req.user.first_name},\n\nCet e-mail confirme que l'envoi des notifications fonctionne.\n\nAEROCLIM – Gestion des congés`, { throwOnError: true });
-    res.json({ ok: true, to: req.user.email });
+    const to = String(req.body?.to || req.user.email || '').trim();
+    if (!to) fail(400, "Indiquez une adresse de destination pour le test, ou renseignez votre adresse dans « Mon profil ».");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) fail(400, 'Adresse de destination invalide.');
+    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas encore configuré : remplissez les paramètres ci-dessus et enregistrez.");
+    if (mailer.verify) await mailer.verify();
+    await mailer.send(
+      to,
+      'Test – AEROCLIM Congés',
+      `Bonjour,\n\nCet e-mail confirme que l'envoi des notifications de l'application de gestion des congés AEROCLIM fonctionne.\n\nAEROCLIM – Gestion des congés`,
+      { throwOnError: true }
+    );
+    audit(req.user.id, 'mail_test_sent', { to });
+    res.json({ ok: true, to });
   });
 
   // ---------- Salariés ----------
@@ -782,7 +817,15 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
   // ---------- Fichiers statiques ----------
   app.get('/health', (_req, res) => res.json({ ok: true }));
   app.get('/img/logo', (_req, res) => res.sendFile(path.join(publicDir, 'img', 'logo.png')));
-  app.use(express.static(publicDir, { index: 'index.html', maxAge: '1h' }));
+  // Pas de cache pour le HTML, le JavaScript et le CSS : chaque mise à jour est visible immédiatement.
+  app.use(
+    express.static(publicDir, {
+      index: 'index.html',
+      setHeaders: (res, file) => {
+        res.setHeader('Cache-Control', /\.(html|js|css)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
+      },
+    })
+  );
 
   // ---------- Gestion des erreurs ----------
   // eslint-disable-next-line no-unused-vars
