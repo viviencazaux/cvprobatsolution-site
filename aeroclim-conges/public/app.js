@@ -1389,15 +1389,15 @@
     { key: 'abs_maladie', label: 'Arrêt maladie (j)', short: 'Maladie', step: 0.5, group: 'abs' },
     { key: 'abs_familial', label: 'Événement familial (j)', short: 'Év. fam.', step: 0.5, group: 'abs' },
     { key: 'abs_sans_solde', label: 'Congé sans solde (j)', short: 'Sans solde', step: 0.5, group: 'abs' },
-    { key: 'abs_autre', label: 'Absence exceptionnelle (j)', short: 'Abs. except.', step: 0.5, group: 'abs' },
-    { key: 'absence_details', label: 'Détail des absences', short: 'Détail des absences', text: true, wide: true, group: 'abs' },
-    { key: 'overtime_25', label: 'Heures supplémentaires à 25 %', short: 'H. sup. 25 %', step: 0.25, group: 'hs' },
-    { key: 'overtime_50', label: 'Heures supplémentaires à 50 %', short: 'H. sup. 50 %', step: 0.25, group: 'hs' },
-    { key: 'bonus_amount', label: 'Primes (€)', short: 'Primes €', step: 0.01, group: 'prime' },
-    { key: 'bonus_label', label: 'Motif de la prime', short: 'Motif prime', text: true, group: 'prime' },
-    { key: 'travel_days', label: 'Jours de grand déplacement', short: 'Gds dépl. (j)', step: 1, group: 'dep' },
+    { key: 'abs_autre', label: 'Absence exceptionnelle (j)', short: 'Except.', step: 0.5, group: 'abs' },
+    { key: 'absence_details', label: 'Détail des absences', short: 'Détail', text: true, wide: true, group: 'abs' },
+    { key: 'overtime_25', label: 'Heures supplémentaires à 25 %', short: '25 %', step: 0.25, group: 'hs' },
+    { key: 'overtime_50', label: 'Heures supplémentaires à 50 %', short: '50 %', step: 0.25, group: 'hs' },
+    { key: 'bonus_amount', label: 'Primes (€)', short: 'Montant €', step: 0.01, group: 'prime' },
+    { key: 'bonus_label', label: 'Motif de la prime', short: 'Motif', text: true, group: 'prime' },
+    { key: 'travel_days', label: 'Jours de grand déplacement', short: 'Grands dépl. (j)', step: 1, group: 'dep' },
     { key: 'trip_count', label: "Nombre d'indemnités trajet", short: 'Trajets (nb)', step: 1, group: 'dep' },
-    { key: 'advance', label: 'Acompte versé (€)', short: 'Acompte €', step: 0.01, group: 'acompte' },
+    { key: 'advance', label: 'Acompte versé (€)', short: 'Montant €', step: 0.01, group: 'acompte' },
     { key: 'comment', label: 'Observations', short: 'Observations', text: true, wide: true, group: 'obs' },
   ];
   const PAY_GROUPS = [
@@ -1406,6 +1406,7 @@
   ];
 
   async function pageAdminPayroll(main) {
+    main.classList.add('wide');
     if (!state.payrollMonth) state.payrollMonth = isoToday().slice(0, 7);
     const data = await api(`/admin/payroll/${state.payrollMonth}`);
     const closed = data.status === 'closed';
@@ -1448,6 +1449,7 @@
         }
         <div class="pay-wrap">
           <table class="pay-table">
+            <colgroup><col class="c-name">${PAY_COLS.map((c) => `<col class="${c.text ? (c.wide ? 'c-wide' : 'c-text') : c.key === 'bonus_amount' || c.key === 'advance' ? 'c-money' : 'c-num'}">`).join('')}</colgroup>
             <thead>
               <tr class="groups"><th class="name-col"></th>${PAY_GROUPS.map(([g, l]) => `<th colspan="${PAY_COLS.filter((c) => c.group === g).length}" class="g-${g}">${esc(l)}</th>`).join('')}</tr>
               <tr><th class="name-col">Salarié</th>${PAY_COLS.map((c) => `<th title="${esc(c.label)}" class="g-${c.group}">${esc(c.short)}</th>`).join('')}</tr>
