@@ -35,7 +35,7 @@ const server = app.listen(PORT, () => {
   console.log(`AEROCLIM Congés démarré sur http://localhost:${PORT}`);
   console.log(`Base de données : ${DB_FILE}`);
   console.log(
-    `E-mails : ${mailer.enabled ? `activés (${mailer.publicSettings().host})` : "désactivés – à configurer dans l'application : Mon profil > Paramètres e-mail"}`
+    `E-mails : ${mailer.enabled ? `activés (${mailer.publicSettings().host})` : "désactivés – à configurer dans l'application : onglet Paramètres"}`
   );
 });
 

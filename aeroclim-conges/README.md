@@ -105,22 +105,55 @@ remplacez simplement ce fichier.
 
 ## Mise en ligne sur un VPS OVH
 
-1. Commander un VPS OVHcloud (Ubuntu ou Debian) et un nom de domaine, par exemple `conges.aeroclim.fr`.
-2. Dans la zone DNS du domaine, faire pointer un enregistrement `A` vers l'adresse IP du VPS.
-3. Sur le VPS, installer Docker, copier le dossier `aeroclim-conges`, puis :
+Prérequis : un VPS (Ubuntu 22.04/24.04 ou Debian 12), un accès SSH, et un enregistrement DNS
+`A` `conges.aeroclim.fr` → adresse IP du VPS (ne pas toucher aux enregistrements MX du domaine).
+
+1. **Installer Docker et Caddy** (Caddy fournit le HTTPS avec un certificat Let's Encrypt automatique) :
    ```bash
-   cp .env.example .env    # puis remplir APP_URL et les paramètres SMTP
-   docker compose up -d --build
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo apt install -y caddy sqlite3
    ```
-4. Mettre un reverse proxy HTTPS devant l'application, par exemple Caddy (certificat Let's Encrypt automatique).
-   Fichier `/etc/caddy/Caddyfile` :
+2. **Copier l'application** sur le serveur (contenu de l'archive dans `/opt/aeroclim-conges`), puis :
+   ```bash
+   cd /opt/aeroclim-conges
+   cp .env.example .env
+   nano .env            # APP_URL=https://conges.aeroclim.fr et COOKIE_SECURE=true
+   mkdir -p data
+   sudo chown -R 1000:1000 data   # l'application tourne avec l'utilisateur 1000 dans le conteneur
+   docker compose up -d --build
+   docker compose logs  # doit afficher « AEROCLIM Congés démarré »
+   ```
+   Les paramètres d'envoi des e-mails se règlent ensuite dans l'application (onglet Paramètres).
+3. **HTTPS** : fichier `/etc/caddy/Caddyfile` :
    ```
    conges.aeroclim.fr {
        reverse_proxy 127.0.0.1:3000
    }
    ```
-5. **Sauvegardes** : toutes les données sont dans le dossier `data/` (fichier `conges.db`). Sauvegardez-le régulièrement
-   (par exemple chaque nuit avec `sqlite3 data/conges.db ".backup sauvegarde.db"`).
+   puis `sudo systemctl reload caddy`. Ouvrir https://conges.aeroclim.fr.
+4. **Dans l'application** (compte administrateur) : onglet Paramètres → adresse de l'application
+   `https://conges.aeroclim.fr` (indispensable pour les liens « Première connexion » et « Mot de passe oublié »).
+
+### Reprendre les données d'un test local (facultatif)
+
+Arrêter l'application sur le PC (fermer la fenêtre), puis copier **tous** les fichiers `data/conges.db*` du PC
+dans `/opt/aeroclim-conges/data/` sur le serveur, **avant** le premier `docker compose up`, puis refaire
+`sudo chown -R 1000:1000 data`. Ces fichiers contiennent les comptes et le mot de passe de la boîte d'envoi :
+les transmettre de façon sécurisée (pas par un lien public). Ne pas copier `identifiants-initiaux.csv`.
+
+### Mettre à jour l'application
+
+Remplacer les fichiers de `/opt/aeroclim-conges` par ceux de la nouvelle version **sans toucher au dossier
+`data/` ni au fichier `.env`**, puis `docker compose up -d --build`. La base est mise à jour automatiquement.
+
+### Sauvegardes
+
+Toutes les données sont dans `data/conges.db`. Sauvegarde quotidienne à 2 h (crontab de l'utilisateur root) :
+```
+0 2 * * * sqlite3 /opt/aeroclim-conges/data/conges.db ".backup /root/sauvegardes/conges-$(date +\%u).db"
+```
+(créer d'abord le dossier `/root/sauvegardes` ; garde les 7 derniers jours). Copier régulièrement ces sauvegardes
+hors du serveur.
 
 ## Structure
 
