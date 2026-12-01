@@ -493,3 +493,152 @@ test('onglet Paramètres : réservé aux admins, valideurs par défaut et lien d
     server.close();
   }
 });
+
+// ---------- Mot de passe oublié / première connexion ----------
+async function startServerWithMail(opts = {}) {
+  const db = openDatabase(':memory:');
+  const lines = seedIfEmpty(db, null, () => {});
+  const passwords = Object.fromEntries(lines.slice(1).map((l) => l.split(';')).map((c) => [c[2], c[3]]));
+  const sent = [];
+  const mailer = { enabled: true, send: async (to, subject, text) => sent.push({ to, subject, text }) };
+  const app = createApp({ db, mailer, ...opts });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  return { db, server, base: `http://127.0.0.1:${server.address().port}`, passwords, sent };
+}
+const tokenFrom = (mail) => mail.text.match(/#\/mot-de-passe\?token=([\w-]+)/)[1];
+
+test('première connexion : e-mail de confirmation puis création du mot de passe', async () => {
+  const { db, server, base, sent } = await startServerWithMail();
+  try {
+    db.prepare("UPDATE users SET email = 'julien.desmaele@example.test' WHERE username = 'julien.desmaele'").run();
+    const anon = client(base);
+
+    // Adresse inconnue : même réponse, aucun e-mail
+    let r = await anon('/password/request', { method: 'POST', body: { purpose: 'activate', login: 'inconnu@example.test' } });
+    assert.equal(r.status, 200);
+    assert.equal(sent.length, 0);
+    // Un identifiant ne suffit pas pour la première connexion (adresse e-mail obligatoire)
+    r = await anon('/password/request', { method: 'POST', body: { purpose: 'activate', login: 'julien.desmaele' } });
+    assert.equal(r.status, 400);
+
+    r = await anon('/password/request', { method: 'POST', body: { purpose: 'activate', login: 'Julien.Desmaele@Example.test' } });
+    assert.equal(r.status, 200);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, 'julien.desmaele@example.test');
+    assert.match(sent[0].subject, /Créez votre mot de passe/);
+    assert.match(sent[0].text, new RegExp(`${base.replace(/[.:/]/g, (c) => '\\' + c)}/#/mot-de-passe\\?token=`));
+    const token = tokenFrom(sent[0]);
+    // Le jeton n'est pas stocké en clair
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM password_tokens WHERE token_hash = ?').get(token).n, 0);
+
+    r = await anon('/password/check', { method: 'POST', body: { token } });
+    assert.equal(r.data.purpose, 'activate');
+    assert.equal(r.data.username, 'julien.desmaele');
+
+    // Mot de passe trop faible refusé
+    r = await anon('/password/reset', { method: 'POST', body: { token, password: 'court' } });
+    assert.equal(r.status, 400);
+    r = await anon('/password/reset', { method: 'POST', body: { token, password: 'MonMotDePasse2027' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.user.must_change_password, false);
+    // Connecté directement après
+    assert.equal((await anon('/me')).status, 200);
+
+    // Lien à usage unique
+    r = await anon('/password/reset', { method: 'POST', body: { token, password: 'AutreMotDePasse9' } });
+    assert.equal(r.status, 400);
+
+    // Connexion avec l'adresse e-mail
+    const c2 = client(base);
+    r = await c2('/login', { method: 'POST', body: { username: 'julien.desmaele@example.test', password: 'MonMotDePasse2027' } });
+    assert.equal(r.status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test('mot de passe oublié : lien par e-mail, expiration et ancien mot de passe invalidé', async () => {
+  const { db, server, base, passwords, sent } = await startServerWithMail();
+  try {
+    db.prepare("UPDATE users SET email = 'laurent@example.test' WHERE username = 'laurent.gilles'").run();
+    const old = passwords['laurent.gilles'];
+    const anon = client(base);
+    // Par identifiant : l'e-mail part vers l'adresse enregistrée
+    let r = await anon('/password/request', { method: 'POST', body: { purpose: 'reset', login: 'laurent.gilles' } });
+    assert.equal(r.status, 200);
+    assert.equal(sent[0].to, 'laurent@example.test');
+    assert.match(sent[0].subject, /Réinitialisation/);
+    const token = tokenFrom(sent[0]);
+
+    // Lien expiré
+    db.prepare('UPDATE password_tokens SET expires_at = ?').run(Date.now() - 1000);
+    r = await anon('/password/check', { method: 'POST', body: { token } });
+    assert.equal(r.status, 400);
+
+    // Nouvelle demande, nouveau lien
+    r = await anon('/password/request', { method: 'POST', body: { purpose: 'reset', login: 'laurent@example.test' } });
+    const token2 = tokenFrom(sent[1]);
+    r = await anon('/password/reset', { method: 'POST', body: { token: token2, password: 'NouveauSecret42' } });
+    assert.equal(r.status, 200);
+    const c2 = client(base);
+    assert.equal((await c2('/login', { method: 'POST', body: { username: 'laurent.gilles', password: old } })).status, 401);
+    assert.equal((await c2('/login', { method: 'POST', body: { username: 'laurent.gilles', password: 'NouveauSecret42' } })).status, 200);
+
+    // Faux jeton
+    assert.equal((await anon('/password/check', { method: 'POST', body: { token: 'nimportequoi' } })).status, 400);
+  } finally {
+    server.close();
+  }
+});
+
+test('liens de mot de passe : en-tête Host falsifié refusé sans adresse configurée', async () => {
+  const { db, server, base, sent } = await startServerWithMail();
+  try {
+    db.prepare("UPDATE users SET email = 'cyrielle@example.test' WHERE username = 'cyrielle.hoffmann'").run();
+    const port = new URL(base).port;
+    const http = require('node:http');
+    const post = (host) =>
+      new Promise((resolve, reject) => {
+        const body = JSON.stringify({ purpose: 'reset', login: 'cyrielle@example.test' });
+        const req = http.request(
+          { host: '127.0.0.1', port, path: '/api/password/request', method: 'POST', headers: { Host: host, 'Content-Type': 'application/json', 'X-Requested-With': 'aeroclim', 'Content-Length': Buffer.byteLength(body) } },
+          (res) => {
+            let d = '';
+            res.on('data', (c) => (d += c));
+            res.on('end', () => resolve({ status: res.statusCode, body: d }));
+          }
+        );
+        req.on('error', reject);
+        req.end(body);
+      });
+    const r = await post('attaquant.example.com');
+    assert.equal(r.status, 503);
+    assert.equal(sent.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('invitation des salariés par un administrateur', async () => {
+  const { db, server, base, passwords, sent } = await startServerWithMail({ appUrl: 'https://conges.example.test' });
+  try {
+    db.prepare("UPDATE users SET email = 'a@example.test' WHERE username = 'jimmy.nabaes'").run();
+    db.prepare("UPDATE users SET email = 'b@example.test' WHERE username = 'teddy.simper'").run();
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    const emp = await loginAndSetPassword(base, 'teddy.simper', passwords['teddy.simper']);
+    assert.equal((await emp('/admin/invite-all', { method: 'POST' })).status, 403);
+    sent.length = 0;
+    const r = await elodie('/admin/invite-all', { method: 'POST' });
+    assert.equal(r.status, 200);
+    // Teddy s'est déjà connecté : seul Jimmy est invité
+    assert.deepEqual(r.data.sent, ['Jimmy NABAES']);
+    assert.equal(sent[0].to, 'a@example.test');
+    assert.match(sent[0].text, /https:\/\/conges\.example\.test\/#\/mot-de-passe\?token=/);
+    const nId = db.prepare("SELECT id FROM users WHERE username = 'brian.forest'").get().id;
+    assert.equal((await elodie(`/admin/users/${nId}/invite`, { method: 'POST' })).status, 400); // pas d'adresse
+  } finally {
+    server.close();
+  }
+});

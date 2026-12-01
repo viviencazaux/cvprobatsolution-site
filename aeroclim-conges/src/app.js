@@ -216,7 +216,12 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const password = String(req.body?.password || '');
     const key = `${req.ip}|${username}`;
     if (tooManyAttempts(key)) fail(429, 'Trop de tentatives. Réessayez dans 15 minutes.');
-    const user = q.userByUsername.get(username);
+    // Connexion avec l'identifiant (prenom.nom) ou l'adresse e-mail
+    let user = q.userByUsername.get(username);
+    if (!user && username.includes('@')) {
+      const matches = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE AND active = 1').all(username);
+      if (matches.length === 1) user = matches[0];
+    }
     if (!user || !user.active || !bcrypt.compareSync(password, user.password_hash)) {
       recordFailure(key);
       fail(401, 'Identifiant ou mot de passe incorrect.');
@@ -226,6 +231,117 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     createSession(res, user.id);
     audit(user.id, 'login');
     res.json({ user: publicUser(user) });
+  });
+
+  // ---------- Mot de passe oublié / première connexion ----------
+  function checkPasswordRules(pwd) {
+    if (pwd.length < 8) fail(400, 'Le mot de passe doit contenir au moins 8 caractères.');
+    if (pwd.length > 200) fail(400, 'Mot de passe trop long.');
+    if (!/[A-Za-z]/.test(pwd) || !/\d/.test(pwd)) fail(400, 'Le mot de passe doit contenir au moins une lettre et un chiffre.');
+  }
+
+  const TOKEN_TTL = { reset: 60 * 60 * 1000, activate: 48 * 60 * 60 * 1000 };
+  const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+  // Adresse de l'application pour les liens envoyés par e-mail.
+  // Sans adresse configurée, on n'accepte l'adresse de la requête que pour un usage local (protection contre
+  // la falsification de l'en-tête Host, qui permettrait de détourner les liens de réinitialisation).
+  function linkBase(req) {
+    const configured = (getSetting('app_url') || appUrl || '').replace(/\/+$/, '');
+    if (configured) return configured;
+    const host = String(req.get('host') || '');
+    const hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    const local =
+      /^(localhost|127\.\d+\.\d+\.\d+|::1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(hostname) ||
+      /^[a-z0-9-]+$/i.test(hostname);
+    if (!local) {
+      fail(503, "L'adresse de l'application n'est pas configurée : un administrateur doit la renseigner dans l'onglet Paramètres.");
+    }
+    return `${req.protocol}://${host}`;
+  }
+
+  function createPasswordToken(user, purpose) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    db.prepare('DELETE FROM password_tokens WHERE expires_at < ? OR (user_id = ? AND purpose = ?)').run(Date.now(), user.id, purpose);
+    db.prepare('INSERT INTO password_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)').run(
+      hashToken(token), user.id, purpose, Date.now() + TOKEN_TTL[purpose]
+    );
+    return token;
+  }
+
+  async function sendPasswordLink(user, purpose, base) {
+    const token = createPasswordToken(user, purpose);
+    const link = `${base}/#/mot-de-passe?token=${token}`;
+    const text =
+      purpose === 'activate'
+        ? `Bonjour ${user.first_name},\n\nVotre accès à l'application de gestion des congés AEROCLIM est prêt.\n` +
+          `Pour confirmer votre adresse e-mail et créer votre mot de passe, cliquez sur ce lien (valable 48 heures) :\n\n${link}\n\n` +
+          `Votre identifiant : ${user.username} (vous pourrez aussi vous connecter avec votre adresse e-mail).\n\n` +
+          `Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.\n\nAEROCLIM – Gestion des congés`
+        : `Bonjour ${user.first_name},\n\nVous avez demandé à réinitialiser votre mot de passe de l'application de gestion des congés AEROCLIM.\n` +
+          `Pour choisir un nouveau mot de passe, cliquez sur ce lien (valable 1 heure) :\n\n${link}\n\n` +
+          `Votre identifiant : ${user.username}\n\n` +
+          `Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe actuel reste valable.\n\nAEROCLIM – Gestion des congés`;
+    const subject = purpose === 'activate' ? 'Créez votre mot de passe – AEROCLIM Congés' : 'Réinitialisation de votre mot de passe – AEROCLIM Congés';
+    await mailer.send(user.email, subject, text, { throwOnError: true });
+    audit(user.id, purpose === 'activate' ? 'activation_link_sent' : 'reset_link_sent');
+  }
+
+  const linkRequests = new Map();
+  app.post('/api/password/request', async (req, res) => {
+    const purpose = req.body?.purpose === 'activate' ? 'activate' : 'reset';
+    const login = String(req.body?.login || '').trim().toLowerCase();
+    if (!login) fail(400, purpose === 'activate' ? 'Indiquez votre adresse e-mail.' : 'Indiquez votre adresse e-mail ou votre identifiant.');
+    if (purpose === 'activate' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login)) fail(400, 'Adresse e-mail invalide.');
+    // Limite : 5 demandes par quart d'heure et par adresse IP
+    const now = Date.now();
+    const entry = linkRequests.get(req.ip);
+    if (entry && entry.reset > now && entry.count >= 5) fail(429, 'Trop de demandes. Réessayez dans 15 minutes.');
+    if (!entry || entry.reset < now) linkRequests.set(req.ip, { count: 1, reset: now + 15 * 60 * 1000 });
+    else entry.count++;
+    if (!mailer?.enabled) {
+      fail(503, "L'envoi d'e-mails n'est pas encore configuré. Contactez Elodie Cordonnier ou Marco Morera.");
+    }
+    const base = linkBase(req);
+    const users = login.includes('@')
+      ? db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE AND active = 1').all(login)
+      : purpose === 'reset'
+        ? db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE AND active = 1 AND email IS NOT NULL').all(login)
+        : [];
+    for (const user of users) await sendPasswordLink(user, purpose, base);
+    // Réponse identique que l'adresse existe ou non (on ne révèle pas qui a un compte)
+    res.json({ ok: true });
+  });
+
+  function findValidToken(token) {
+    const row = token
+      ? db.prepare('SELECT * FROM password_tokens WHERE token_hash = ?').get(hashToken(String(token)))
+      : null;
+    if (!row || row.used_at || row.expires_at < Date.now()) return null;
+    const user = q.userById.get(row.user_id);
+    return user && user.active ? { row, user } : null;
+  }
+
+  app.post('/api/password/check', (req, res) => {
+    const found = findValidToken(req.body?.token);
+    if (!found) fail(400, 'Ce lien n\'est plus valable (déjà utilisé ou expiré). Faites une nouvelle demande.');
+    res.json({ purpose: found.row.purpose, first_name: found.user.first_name, username: found.user.username });
+  });
+
+  app.post('/api/password/reset', (req, res) => {
+    const found = findValidToken(req.body?.token);
+    if (!found) fail(400, 'Ce lien n\'est plus valable (déjà utilisé ou expiré). Faites une nouvelle demande.');
+    const password = String(req.body?.password || '');
+    checkPasswordRules(password);
+    const { row, user } = found;
+    transaction(db, () => {
+      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(bcrypt.hashSync(password, 10), user.id);
+      db.prepare('UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(Date.now(), user.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    });
+    audit(user.id, row.purpose === 'activate' ? 'account_activated' : 'password_reset_by_link');
+    createSession(res, user.id);
+    res.json({ user: publicUser(q.userById.get(user.id)) });
   });
 
   app.post('/api/logout', (req, res) => {
@@ -254,8 +370,7 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const current = String(req.body?.current || '');
     const next = String(req.body?.password || '');
     if (!bcrypt.compareSync(current, req.user.password_hash)) fail(400, 'Le mot de passe actuel est incorrect.');
-    if (next.length < 8) fail(400, 'Le nouveau mot de passe doit contenir au moins 8 caractères.');
-    if (!/[A-Za-z]/.test(next) || !/\d/.test(next)) fail(400, 'Le mot de passe doit contenir au moins une lettre et un chiffre.');
+    checkPasswordRules(next);
     if (next === current) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
     db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(bcrypt.hashSync(next, 10), req.user.id);
     // Déconnecte les autres sessions
@@ -644,6 +759,36 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     );
     audit(req.user.id, 'mail_test_sent', { to });
     res.json({ ok: true, to });
+  });
+
+  // ---------- Invitations (lien de première connexion par e-mail) ----------
+  admin.post('/users/:id/invite', async (req, res) => {
+    const user = q.userById.get(Number(req.params.id));
+    if (!user || !user.active) fail(404, 'Salarié introuvable ou désactivé.');
+    if (!user.email) fail(400, "Ce salarié n'a pas d'adresse e-mail : saisissez-la d'abord.");
+    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas configuré (onglet Paramètres).");
+    await sendPasswordLink(user, 'activate', linkBase(req));
+    res.json({ ok: true, to: user.email });
+  });
+
+  admin.post('/invite-all', async (req, res) => {
+    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas configuré (onglet Paramètres).");
+    const base = linkBase(req);
+    const users = db
+      .prepare("SELECT * FROM users WHERE active = 1 AND must_change_password = 1 AND email IS NOT NULL AND email != ''")
+      .all();
+    const sent = [];
+    const failed = [];
+    for (const u of users) {
+      try {
+        await sendPasswordLink(u, 'activate', base);
+        sent.push(`${u.first_name} ${u.last_name}`);
+      } catch (err) {
+        failed.push(`${u.first_name} ${u.last_name} (${err.message})`);
+      }
+    }
+    audit(req.user.id, 'invite_all', { sent: sent.length, failed: failed.length });
+    res.json({ sent, failed });
   });
 
   // ---------- Salariés ----------

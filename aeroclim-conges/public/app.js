@@ -61,7 +61,7 @@
     if (!res.ok) {
       const err = new Error(data?.error || `Erreur ${res.status}`);
       err.status = res.status;
-      if (res.status === 401 && path !== '/login') {
+      if (res.status === 401 && path !== '/login' && !isPublicRoute()) {
         state.me = null;
         renderLogin();
       }
@@ -102,15 +102,19 @@
             ${message ? `<div class="alert info">${esc(message)}</div>` : ''}
             <div id="login-error"></div>
             <div class="field">
-              <label for="username">Identifiant</label>
-              <input id="username" name="username" placeholder="prenom.nom" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+              <label for="username">Identifiant ou adresse e-mail</label>
+              <input id="username" name="username" placeholder="prenom.nom ou adresse e-mail" autocomplete="username" autocapitalize="none" spellcheck="false" required>
             </div>
             <div class="field">
               <label for="password">Mot de passe</label>
               <input id="password" name="password" type="password" autocomplete="current-password" required>
             </div>
             <button class="btn block" type="submit">Se connecter</button>
-            <p class="hint">Identifiant oublié ou mot de passe perdu ?<br>Contactez Elodie Cordonnier ou Marco Morera.</p>
+            <div class="login-links">
+              <a href="#/mot-de-passe-oublie">Mot de passe oublié ?</a>
+              <a href="#/premiere-connexion" class="first-login">Première connexion ? Créer mon mot de passe</a>
+            </div>
+            <p class="hint">Un problème ? Contactez Elodie Cordonnier ou Marco Morera.</p>
           </form>
         </div>
       </div>`;
@@ -128,6 +132,125 @@
         btn.disabled = false;
       }
     });
+  }
+
+  // ---------------- Pages publiques : mot de passe oublié / première connexion ----------------
+  const routePath = () => (location.hash || '#/').split('?')[0];
+  const routeQuery = () => new URLSearchParams((location.hash || '').split('?')[1] || '');
+  const PUBLIC_ROUTES = ['#/mot-de-passe-oublie', '#/premiere-connexion', '#/mot-de-passe'];
+  const isPublicRoute = () => PUBLIC_ROUTES.includes(routePath());
+
+  function publicCard(subtitle, inner) {
+    $app.className = '';
+    $app.innerHTML = `
+      <div class="login-page">
+        <div class="login-card">
+          <div class="login-head">
+            <img src="/img/logo" alt="AEROCLIM – Installation, maintenance, SAV">
+            <p>${esc(subtitle)}</p>
+          </div>
+          <div class="login-body">${inner}</div>
+        </div>
+      </div>`;
+  }
+
+  function renderRequestLink(purpose) {
+    const activate = purpose === 'activate';
+    publicCard(
+      activate ? 'Première connexion' : 'Mot de passe oublié',
+      `<form id="link-form">
+        <div class="alert info small">${
+          activate
+            ? "Saisissez <strong>votre adresse e-mail</strong> (celle communiquée à l'administration). Vous recevrez un e-mail de confirmation contenant un lien pour créer votre mot de passe."
+            : 'Saisissez votre adresse e-mail ou votre identifiant. Vous recevrez un e-mail contenant un lien pour choisir un nouveau mot de passe.'
+        }</div>
+        <div id="link-msg"></div>
+        <div class="field">
+          <label for="login">${activate ? 'Adresse e-mail' : 'Adresse e-mail ou identifiant'}</label>
+          <input id="login" name="login" ${activate ? 'type="email"' : ''} autocomplete="email" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <button class="btn block" type="submit">Recevoir le lien par e-mail</button>
+        <p class="hint"><a href="#/">← Retour à la connexion</a></p>
+      </form>`
+    );
+    const form = document.getElementById('link-form');
+    form.login.focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('button');
+      const box = document.getElementById('link-msg');
+      btn.disabled = true;
+      box.innerHTML = '<div class="alert info small">Envoi en cours…</div>';
+      try {
+        await api('/password/request', { method: 'POST', body: { purpose, login: form.login.value } });
+        form.innerHTML = `
+          <div class="alert success">
+            <strong>C'est fait !</strong> Si « ${esc(form.login.value)} » correspond à un compte, un e-mail vient d'être envoyé.
+            Ouvrez-le et cliquez sur le lien (valable ${activate ? '48 heures' : '1 heure'}).
+          </div>
+          <p class="small muted">Rien reçu après quelques minutes ? Vérifiez les courriers indésirables (spam).${
+            activate ? " Si votre adresse n'a pas été enregistrée par l'administration, contactez Elodie Cordonnier ou Marco Morera." : ''
+          }</p>
+          <p class="hint"><a href="#/">← Retour à la connexion</a></p>`;
+      } catch (err) {
+        box.innerHTML = `<div class="alert error small">${esc(err.message)}</div>`;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  async function renderSetPassword() {
+    const token = routeQuery().get('token') || '';
+    publicCard('Choix du mot de passe', '<div class="spinner" style="margin:30px auto"></div>');
+    let info;
+    try {
+      info = await api('/password/check', { method: 'POST', body: { token } });
+    } catch (err) {
+      publicCard(
+        'Lien expiré',
+        `<div class="alert error">${esc(err.message)}</div>
+         <p><a class="btn block" href="#/mot-de-passe-oublie">Recevoir un nouveau lien</a></p>
+         <p class="hint"><a href="#/premiere-connexion">Première connexion</a> · <a href="#/">Retour à la connexion</a></p>`
+      );
+      return;
+    }
+    const activate = info.purpose === 'activate';
+    publicCard(
+      activate ? 'Création de votre mot de passe' : 'Nouveau mot de passe',
+      `<form id="set-form">
+        <p><strong>Bonjour ${esc(info.first_name)} !</strong> ${activate ? 'Votre adresse e-mail est confirmée. ' : ''}Choisissez votre mot de passe.</p>
+        <p class="small muted">Votre identifiant : <code>${esc(info.username)}</code> (vous pouvez aussi vous connecter avec votre adresse e-mail).</p>
+        <div id="set-msg"></div>
+        <div class="field"><label for="np">Mot de passe</label><input id="np" name="password" type="password" autocomplete="new-password" minlength="8" required>
+          <div class="help">Au moins 8 caractères, avec au moins une lettre et un chiffre.</div></div>
+        <div class="field"><label for="np2">Confirmer le mot de passe</label><input id="np2" name="confirm" type="password" autocomplete="new-password" minlength="8" required></div>
+        <button class="btn block" type="submit">${activate ? 'Créer mon mot de passe' : 'Enregistrer mon nouveau mot de passe'}</button>
+      </form>`
+    );
+    const form = document.getElementById('set-form');
+    form.password.focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const box = document.getElementById('set-msg');
+      if (form.password.value !== form.confirm.value) {
+        box.innerHTML = '<div class="alert error small">Les deux mots de passe ne correspondent pas.</div>';
+        return;
+      }
+      try {
+        await api('/password/reset', { method: 'POST', body: { token, password: form.password.value } });
+        toast(activate ? 'Mot de passe créé. Bienvenue !' : 'Mot de passe modifié.');
+        history.replaceState(null, '', '#/');
+        await boot();
+      } catch (err) {
+        box.innerHTML = `<div class="alert error small">${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  function renderPublicRoute() {
+    const path = routePath();
+    if (path === '#/mot-de-passe') return renderSetPassword();
+    return renderRequestLink(path === '#/premiere-connexion' ? 'activate' : 'reset');
   }
 
   function renderForcedPasswordChange() {
@@ -963,7 +1086,10 @@
     main.innerHTML = `
       <div class="page-head">
         <h1>Salariés <span class="muted" style="font-size:1rem">(${users.filter((u) => u.active).length} actifs)</span></h1>
-        <div class="actions"><button class="btn" id="add-user">+ Ajouter un salarié</button></div>
+        <div class="actions">
+          <button class="btn yellow" id="invite-all" title="Envoie à chaque salarié qui ne s'est jamais connecté un e-mail pour créer son mot de passe">✉ Inviter les salariés par e-mail</button>
+          <button class="btn" id="add-user">+ Ajouter un salarié</button>
+        </div>
       </div>
       <div class="card">
         <div id="email-summary"></div>
@@ -1003,6 +1129,28 @@
       }, 200);
     });
     main.querySelector('#add-user').addEventListener('click', () => userForm(null, main));
+    main.querySelector('#invite-all').addEventListener('click', async () => {
+      const eligible = users.filter((u) => u.active && u.must_change_password && u.email);
+      const noEmail = users.filter((u) => u.active && u.must_change_password && !u.email).length;
+      if (!eligible.length) {
+        toast(noEmail ? `Aucun salarié à inviter : ${noEmail} salarié(s) jamais connecté(s) n'ont pas d'adresse e-mail.` : 'Tous les salariés se sont déjà connectés.', 'error');
+        return;
+      }
+      if (!confirm(`Envoyer le lien de première connexion à ${eligible.length} salarié(s) jamais connecté(s) ?${noEmail ? `\n(${noEmail} autre(s) sans adresse e-mail ne recevront rien.)` : ''}`)) return;
+      try {
+        const r = await api('/admin/invite-all', { method: 'POST' });
+        openModal(
+          'Invitations envoyées',
+          `<div class="alert success">${r.sent.length} e-mail(s) envoyé(s).</div>
+           ${r.sent.length ? `<p class="small">${r.sent.map(esc).join(', ')}</p>` : ''}
+           ${r.failed.length ? `<div class="alert error small"><strong>Échecs :</strong><br>${r.failed.map(esc).join('<br>')}</div>` : ''}
+           <p class="small muted">Chaque salarié reçoit un lien valable 48 heures pour créer son mot de passe.</p>`,
+          '<button class="btn" data-close>Fermer</button>'
+        );
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
     main.querySelector('#only-missing').addEventListener('change', (e) => {
       main.dataset.onlyMissing = e.target.checked ? '1' : '0';
       pageAdminUsers(main);
@@ -1131,7 +1279,8 @@
       <div class="filters">
         <button class="btn secondary small" id="u-edit">Modifier la fiche</button>
         <button class="btn yellow small" id="u-absence">Saisir une absence</button>
-        <button class="btn ghost small" id="u-reset">Réinitialiser le mot de passe</button>
+        ${u.email ? '<button class="btn ghost small" id="u-invite">✉ Envoyer le lien de création de mot de passe</button>' : ''}
+        <button class="btn ghost small" id="u-reset">Mot de passe provisoire</button>
         <button class="btn ghost small" id="u-history">Voir ses demandes</button>
       </div>
       <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0 0 14px">
@@ -1186,6 +1335,17 @@
       $modal.close();
       state.adminFilters = { status: '', user_id: String(u.id), year: '' };
       location.hash = '#/admin/demandes';
+    });
+    $modal.querySelector('#u-invite')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api(`/admin/users/${u.id}/invite`, { method: 'POST' });
+        toast(`Lien envoyé à ${r.to}.`);
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        e.target.disabled = false;
+      }
     });
     $modal.querySelector('#u-reset').addEventListener('click', async () => {
       if (!confirm(`Générer un nouveau mot de passe provisoire pour ${u.first_name} ${u.last_name} ?`)) return;
@@ -1407,7 +1567,8 @@
   };
 
   async function route() {
-    if (!state.me) return;
+    if (isPublicRoute()) return renderPublicRoute();
+    if (!state.me) return renderLogin();
     if (state.me.user.must_change_password) return renderForcedPasswordChange();
     const hash = location.hash || '#/';
     let page = ROUTES[hash];
@@ -1436,7 +1597,8 @@
     try {
       state.me = await api('/me');
     } catch {
-      return renderLogin();
+      state.me = null;
+      return isPublicRoute() ? renderPublicRoute() : renderLogin();
     }
     if (!state.types.length) {
       state.types = await api('/leave-types');

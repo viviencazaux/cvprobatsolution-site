@@ -4,7 +4,17 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 
 ## Fonctionnalités
 
-**Pour chaque salarié** (identifiant `prenom.nom`, mot de passe personnel)
+**Accès à l'application**
+- Connexion avec l'identifiant (`prenom.nom`) ou l'adresse e-mail
+- **Première connexion** : le salarié saisit son adresse e-mail (celle enregistrée par l'administration), reçoit
+  un e-mail de confirmation et crée son mot de passe via le lien (valable 48 h, usage unique)
+- **Mot de passe oublié** : lien de réinitialisation envoyé par e-mail (valable 1 h, usage unique)
+- Les administrateurs peuvent envoyer le lien de première connexion à un salarié ou à tous les salariés jamais
+  connectés en un clic (onglet Salariés)
+- Ces fonctions nécessitent l'envoi d'e-mails configuré (onglet Paramètres). En ligne, renseignez aussi
+  l'adresse de l'application dans les Paramètres : les liens envoyés par e-mail l'utilisent.
+
+**Pour chaque salarié**
 - Tableau de bord des soldes : congés payés à prendre, CP en cours d'acquisition, RTT
 - Demande d'absence : congés payés, RTT, arrêt maladie, événement familial, congé sans solde, absence exceptionnelle, avec gestion des demi-journées
 - Calcul automatique en jours ouvrés (hors week-ends et jours fériés français), avertissement en cas de solde insuffisant
