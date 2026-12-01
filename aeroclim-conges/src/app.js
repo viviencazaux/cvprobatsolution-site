@@ -725,17 +725,24 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
 
   admin.put('/mail-settings', (req, res) => {
     if (!mailer?.saveSettings) fail(500, 'Configuration indisponible.');
-    const host = String(req.body?.host || '').trim();
-    const port = Number(req.body?.port);
+    let host = String(req.body?.host || '').trim();
+    let port = Number(req.body?.port);
+    let secure = Boolean(req.body?.secure);
     const user = String(req.body?.user || '').trim();
     let password = String(req.body?.password || '');
+    // Une adresse Gmail ne peut envoyer que par le serveur de Gmail : on corrige automatiquement
+    if (/@(gmail|googlemail)\.com$/i.test(user) && !/(^|\.)gmail\.com$/i.test(host)) {
+      host = 'smtp.gmail.com';
+      port = 465;
+      secure = true;
+    }
     // Les mots de passe d'application Gmail s'affichent avec des espaces (« abcd efgh ijkl mnop ») : on les retire
     if (/(^|\.)gmail\.com$|googlemail\.com$/i.test(host)) password = password.replace(/\s+/g, '');
     const from = String(req.body?.from || '').trim();
     if (!/^[a-z0-9.-]+$/i.test(host)) fail(400, 'Serveur SMTP invalide (ex. ssl0.ovh.net).');
     if (!Number.isInteger(port) || port < 1 || port > 65535) fail(400, 'Port invalide (465 ou 587 en général).');
     if (user && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user) && !/^[\w.-]+$/.test(user)) fail(400, 'Identifiant de la boîte invalide.');
-    mailer.saveSettings({ host, port, secure: Boolean(req.body?.secure), user, ...(password ? { password } : {}), from });
+    mailer.saveSettings({ host, port, secure, user, ...(password ? { password } : {}), from });
     audit(req.user.id, 'mail_settings_updated', { host, port, user });
     res.json({ enabled: mailer.enabled, source: mailer.source, settings: mailer.publicSettings() });
   });

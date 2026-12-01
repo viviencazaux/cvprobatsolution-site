@@ -65,6 +65,10 @@ function createMailer({ env = process.env, db = null, log = console.log } = {}) 
 
   function load() {
     settings = readDbSettings(db) || settingsFromEnv(env);
+    // Une adresse Gmail n'envoie que par le serveur de Gmail (corrige un mauvais choix de fournisseur)
+    if (settings && /@(gmail|googlemail)\.com$/i.test(settings.user) && !/(^|\.)gmail\.com$/i.test(settings.host)) {
+      settings = { ...settings, host: 'smtp.gmail.com', port: 465, secure: true };
+    }
     transport = settings
       ? nodemailer.createTransport({
           host: settings.host,

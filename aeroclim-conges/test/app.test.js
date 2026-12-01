@@ -642,3 +642,32 @@ test('invitation des salariés par un administrateur', async () => {
     server.close();
   }
 });
+
+test('adresse Gmail : le serveur de Gmail est imposé même si un autre fournisseur est choisi', async () => {
+  const { db, server, base, passwords } = await startServerWithMail();
+  try {
+    const { createMailer } = require('../src/mailer');
+    server.close();
+    const mailer = createMailer({ env: {}, db, log: () => {} });
+    const app = createApp({ db, mailer });
+    const srv = await new Promise((resolve) => {
+      const s = app.listen(0, () => resolve(s));
+    });
+    const b = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const elodie = await loginAndSetPassword(b, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+      const r = await elodie('/admin/mail-settings', {
+        method: 'PUT',
+        body: { host: 'ssl0.ovh.net', port: 465, secure: true, user: 'aeroclim.conges@gmail.com', password: 'abcd efgh ijkl mnop' },
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.data.settings.host, 'smtp.gmail.com');
+      assert.equal(r.data.settings.port, 465);
+      assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'smtp_password'").get().value, 'abcdefghijklmnop');
+    } finally {
+      srv.close();
+    }
+  } finally {
+    server.close();
+  }
+});

@@ -867,7 +867,7 @@
       <h2>Paramètres d'envoi des e-mails</h2>
       ${
         data.enabled
-          ? `<div class="alert success small">Envoi configuré avec <strong>${esc(st.user || st.host)}</strong>${data.source === 'env' ? ' (fichier .env)' : ''}. Faites un test ci-dessous pour vérifier.</div>`
+          ? `<div class="alert success small">Envoi configuré avec <strong>${esc(st.user || st.host)}</strong> via le serveur <strong>${esc(st.host)}</strong> (port ${esc(st.port)})${data.source === 'env' ? ' (fichier .env)' : ''}. Faites un test ci-dessous pour vérifier.</div>`
           : '<div class="alert warning small"><strong>Les e-mails ne partent pas encore.</strong> Renseignez ci-dessous la boîte e-mail qui enverra les notifications, enregistrez, puis faites un test.</div>'
       }
       <form id="mail-form">
@@ -911,6 +911,14 @@
         form.secure.checked = p.secure;
       } else {
         card.querySelector('details').open = true;
+      }
+    });
+    // Adresse Gmail saisie : sélectionne automatiquement le fournisseur Gmail
+    form.user.addEventListener('input', () => {
+      if (/@(gmail|googlemail)\.com$/i.test(form.user.value.trim()) && form.host.value !== MAIL_PRESETS.gmail.host) {
+        const sel = card.querySelector('#m-preset');
+        sel.value = 'gmail';
+        sel.dispatchEvent(new Event('change'));
       }
     });
     form.addEventListener('submit', async (e) => {
