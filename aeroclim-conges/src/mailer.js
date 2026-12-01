@@ -34,6 +34,16 @@ function readDbSettings(db) {
 // Traduit les erreurs SMTP les plus fréquentes en message compréhensible.
 function explainError(err) {
   const msg = String(err?.message || err);
+  const server = String(err?.response || msg).replace(/\s+/g, ' ').slice(0, 160);
+  if (/5\.7\.9|application-specific password/i.test(msg)) {
+    return `Gmail exige un « mot de passe d'application » : le mot de passe saisi est celui du compte Gmail. Créez un mot de passe d'application (validation en deux étapes obligatoire) et saisissez-le à la place. (Réponse de Gmail : ${server})`;
+  }
+  if (/missing credentials/i.test(msg)) {
+    return 'Aucun mot de passe enregistré pour la boîte d\'envoi : saisissez-le puis enregistrez.';
+  }
+  if (/5\.7\.8|username and password not accepted|badcredentials/i.test(msg)) {
+    return `Adresse ou mot de passe refusé par le serveur. Pour Gmail : vérifiez l'adresse, et saisissez un mot de passe d'application (16 lettres) récent – il est supprimé si le mot de passe du compte Google a été changé. (Réponse du serveur : ${server})`;
+  }
   if (err?.code === 'EAUTH' || /auth|535|534|credentials|password|username/i.test(msg)) {
     return "Identifiant ou mot de passe de la boîte d'envoi refusé par le serveur. Vérifiez l'adresse et le mot de passe (pour Gmail, il faut un « mot de passe d'application »).";
   }
