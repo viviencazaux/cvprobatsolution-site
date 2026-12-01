@@ -728,7 +728,9 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const host = String(req.body?.host || '').trim();
     const port = Number(req.body?.port);
     const user = String(req.body?.user || '').trim();
-    const password = String(req.body?.password || '');
+    let password = String(req.body?.password || '');
+    // Les mots de passe d'application Gmail s'affichent avec des espaces (« abcd efgh ijkl mnop ») : on les retire
+    if (/(^|\.)gmail\.com$|googlemail\.com$/i.test(host)) password = password.replace(/\s+/g, '');
     const from = String(req.body?.from || '').trim();
     if (!/^[a-z0-9.-]+$/i.test(host)) fail(400, 'Serveur SMTP invalide (ex. ssl0.ovh.net).');
     if (!Number.isInteger(port) || port < 1 || port > 65535) fail(400, 'Port invalide (465 ou 587 en général).');
