@@ -411,45 +411,51 @@
   }
 
   // ---------------- Pages salarié ----------------
-  function balanceCard(cls, title, value, rows, note) {
+  // Compteurs des jours posés dans l'application (les droits à CP sont gérés par la caisse CIBTP)
+  function counterCard(cls, title, value, rows, note) {
     return `
       <div class="balance ${cls}">
         <div class="title">${esc(title)}</div>
-        <div class="value ${value < 0 ? 'negative' : ''}">${fmtDays(value)} <small>jour${Math.abs(value) > 1 ? 's' : ''}</small></div>
+        <div class="value">${fmtDays(value)} <small>jour${Math.abs(value) > 1 ? 's' : ''}</small></div>
         ${note ? `<div class="muted small">${esc(note)}</div>` : ''}
         <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       </div>`;
   }
 
-  function balanceCards(b) {
-    const c = b.cpCurrent;
-    const n = b.cpNext;
-    const r = b.rtt;
+  function counterCards(counters, { single = false } = {}) {
+    const st = state.me.leaveSettings || { cpDayMode: 'ouvrables', enabledTypes: ['cp'] };
+    const cp = counters.byType.cp;
+    const others = state.types.filter(
+      (t) => t.code !== 'cp' && (st.enabledTypes.includes(t.code) || Object.values(counters.byType[t.code] || {}).some((v) => v > 0))
+    );
+    const otherTotal = others.reduce((sum, t) => sum + counters.byType[t.code].taken + counters.byType[t.code].upcoming, 0);
+    const unit = st.cpDayMode === 'ouvrables' ? 'jours ouvrables (lundi au samedi)' : 'jours ouvrés (lundi au vendredi)';
     return `
-      <div class="grid grid-3">
-        ${balanceCard('cp', 'Congés payés à prendre', c.remaining, [
-          ['Acquis', fmtDays(c.acquired)],
-          ...(c.adjustments ? [['Corrections', fmtDays(c.adjustments)]] : []),
-          ['Pris', fmtDays(c.taken)],
-          ['En attente de validation', fmtDays(c.pending)],
-        ], `À poser ${c.label.toLowerCase()}`)}
-        ${balanceCard('next', 'CP en cours d\'acquisition', n.acquired + n.adjustments - n.taken, [
-          ['Acquis à ce jour', fmtDays(n.acquired)],
-          ['Prévu au 31/05', fmtDays(n.acquiredProjected)],
-          ...(n.adjustments ? [['Corrections', fmtDays(n.adjustments)]] : []),
-          ['Déjà posés par anticipation', fmtDays(n.taken + n.pending)],
-        ], `Utilisables à partir du 01/06/${n.leaveYear}`)}
-        ${balanceCard('rtt', 'RTT', r.remaining, [
-          ['Droits ' + r.year, fmtDays(r.acquired)],
-          ...(r.adjustments ? [['Corrections', fmtDays(r.adjustments)]] : []),
-          ['Pris', fmtDays(r.taken)],
-          ['En attente de validation', fmtDays(r.pending)],
-        ], r.label)}
+      <div class="grid grid-3" ${single ? 'style="grid-template-columns:1fr"' : ''}>
+        ${counterCard('cp', `Congés payés pris en ${counters.year}`, cp.taken, [
+          ['À venir (acceptés)', fmtDays(cp.upcoming)],
+          ['En attente de validation', fmtDays(cp.pending)],
+          ['Total posé sur l\'année', fmtDays(cp.taken + cp.upcoming + cp.pending)],
+        ], `Comptés en ${unit}`)}
+        ${counterCard('next', `Autres absences en ${counters.year}`, otherTotal,
+          others.map((t) => [t.label, fmtDays(counters.byType[t.code].taken + counters.byType[t.code].upcoming) + (counters.byType[t.code].pending ? ` (+${fmtDays(counters.byType[t.code].pending)} en attente)` : '')]),
+          'Absences acceptées, passées et à venir')}
+        <div class="balance rtt">
+          <div class="title">Vos droits à congés payés</div>
+          <p class="small" style="margin:10px 0 6px">AEROCLIM est affiliée à la <strong>caisse des congés payés du BTP (CIBTP)</strong> : c'est la caisse qui calcule vos droits et vous verse vos congés payés.</p>
+          <p class="small muted" style="margin:0">Pour connaître votre solde, consultez votre espace salarié sur le site de la CIBTP. Cette application compte uniquement les jours posés.</p>
+        </div>
       </div>`;
   }
 
+  function yearSelector(id, year) {
+    const y = Number(isoToday().slice(0, 4));
+    return `<select id="${id}" style="width:auto">${[y + 1, y, y - 1, y - 2].map((v) => `<option ${v === year ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  }
+
   async function pageDashboard(main) {
-    const [me, requests] = await Promise.all([api('/me'), api('/requests/mine')]);
+    const year = state.counterYear || Number(isoToday().slice(0, 4));
+    const [me, requests] = await Promise.all([api(`/me?year=${year}`), api('/requests/mine')]);
     state.me = { ...state.me, ...me };
     const today = isoToday();
     const upcoming = requests.filter((r) => ['approved', 'pending'].includes(r.status) && r.end_date >= today).sort((a, b) => a.start_date.localeCompare(b.start_date));
@@ -460,7 +466,8 @@
       </div>
       ${me.user.role === 'admin' && !me.mailEnabled ? '<div class="alert error"><strong>Les e-mails de notification ne partent pas encore.</strong> <a href="#/admin/parametres">Configurer l\'adresse d\'envoi dans l\'onglet Paramètres</a>.</div>' : ''}
       ${me.user.role === 'admin' && me.pendingToReview ? `<div class="alert warning"><strong>${me.pendingToReview} demande(s)</strong> en attente de votre validation. <a href="#/admin/demandes">Les traiter</a></div>` : ''}
-      ${balanceCards(me.balances)}
+      <div class="filters" style="align-items:center"><strong>Mes compteurs</strong> ${yearSelector('counter-year', year)}</div>
+      ${counterCards(me.counters)}
       <div class="card" style="margin-top:20px">
         <h2>Mes prochaines absences</h2>
         ${
@@ -471,7 +478,11 @@
             : '<div class="empty"><strong>Aucune absence prévue</strong>Pensez à poser vos congés !</div>'
         }
       </div>
-      <div class="alert info small">Les congés payés s'acquièrent à raison de ${fmtDays(me.user.cp_days_per_year / 12)} jour(s) ouvré(s) par mois travaillé, du 1<sup>er</sup> juin au 31 mai. Les jours sont décomptés en jours ouvrés (du lundi au vendredi, hors jours fériés).</div>`;
+`;
+    main.querySelector('#counter-year').addEventListener('change', (e) => {
+      state.counterYear = Number(e.target.value);
+      pageDashboard(main);
+    });
   }
 
   async function pageNewRequest(main, { forUser } = {}) {
@@ -483,7 +494,7 @@
         <div class="field">
           <label for="type">Type d'absence</label>
           <select id="type" name="type" required>
-            ${state.types.map((t) => `<option value="${esc(t.code)}">${esc(t.label)}</option>`).join('')}
+            ${state.types.filter((t) => t.enabled).map((t) => `<option value="${esc(t.code)}">${esc(t.label)}</option>`).join('')}
           </select>
         </div>
         <div class="row">
@@ -538,7 +549,7 @@
         <div class="page-head"><h1>Nouvelle demande</h1></div>
         <div class="grid grid-2">
           <div class="card">${html}</div>
-          <div>${balanceCards(state.me.balances).replace('grid-3', 'grid-3" style="grid-template-columns:1fr')}</div>
+          <div>${counterCards(state.me.counters, { single: true })}</div>
         </div>`;
     }
     const root = isAdminEntry ? $modal : main;
@@ -576,7 +587,7 @@
         try {
           const p = await api('/requests/preview', { method: 'POST', body: { ...data, user_id: forUser?.id } });
           preview.innerHTML = `
-            <div class="preview-box"><div class="days">${fmtDays(p.days)}</div><div>jour${p.days > 1 ? 's' : ''} ouvré${p.days > 1 ? 's' : ''} décompté${p.days > 1 ? 's' : ''}${p.available ? `<div class="small" style="color:#ccc">Disponible : ${fmtDays(p.available.available)} j (${esc(p.available.label)})</div>` : ''}</div></div>
+            <div class="preview-box"><div class="days">${fmtDays(p.days)}</div><div>jour${p.days > 1 ? 's' : ''} ${p.unit === 'ouvrables' ? 'ouvrable' : 'ouvré'}${p.days > 1 ? 's' : ''} décompté${p.days > 1 ? 's' : ''}<div class="small" style="color:#ccc">${p.unit === 'ouvrables' ? 'Du lundi au samedi, hors dimanches et jours fériés' : 'Du lundi au vendredi, hors jours fériés'}</div></div></div>
             ${p.warnings.map((w) => `<div class="alert ${p.blocking ? 'error' : 'warning'}">${esc(w)}</div>`).join('')}`;
           submit.disabled = p.blocking;
         } catch (err) {
@@ -726,7 +737,7 @@
           </table>
         </div>
         <div class="legend">
-          ${isAdmin ? state.types.map((t) => `<span><i style="--c:${esc(t.color)}"></i>${esc(t.label)}</span>`).join('') : `<span><i style="--c:#111"></i>Absent</span><span><i style="--c:${esc(state.typeMap.cp.color)}"></i>Mes congés payés</span><span><i style="--c:${esc(state.typeMap.rtt.color)}"></i>Mes RTT</span>`}
+          ${isAdmin ? state.types.filter((t) => t.enabled).map((t) => `<span><i style="--c:${esc(t.color)}"></i>${esc(t.label)}</span>`).join('') : `<span><i style="--c:#111"></i>Absent (collègue)</span>${state.types.filter((t) => t.enabled).map((t) => `<span><i style="--c:${esc(t.color)}"></i>Mes ${esc(t.label.toLowerCase())}</span>`).join('')}`}
           <span><i style="--c:#bbb;opacity:.5;outline:2px dashed #888;outline-offset:-3px"></i>En attente de validation</span>
           <span><i style="--c:#fff5c2"></i>Jour férié</span>
         </div>
@@ -796,6 +807,30 @@
         <div><h1>Paramètres</h1><div class="muted">Réservé aux administrateurs</div></div>
       </div>
       <div class="card" id="mail-card"></div>
+      <div class="card">
+        <h2>Congés et absences</h2>
+        <p class="muted small">AEROCLIM est affiliée à la caisse des congés payés du BTP (CIBTP), qui calcule et verse les congés payés : l'application ne gère pas de solde, elle compte les jours posés.</p>
+        <form id="leave-form">
+          <div id="leave-msg"></div>
+          <div class="field">
+            <label for="s-mode">Décompte des congés payés</label>
+            <select id="s-mode" name="cpDayMode">
+              <option value="ouvrables" ${st.cpDayMode === 'ouvrables' ? 'selected' : ''}>Jours ouvrables – du lundi au samedi (règle de la caisse du BTP)</option>
+              <option value="ouvres" ${st.cpDayMode === 'ouvres' ? 'selected' : ''}>Jours ouvrés – du lundi au vendredi</option>
+            </select>
+            <div class="help">S'applique aux nouvelles demandes. Les autres absences sont comptées en jours ouvrés.</div>
+          </div>
+          <label>Types d'absence proposés aux salariés</label>
+          <div class="filters" style="margin-top:6px">
+            ${st.leaveTypes
+              .map(
+                (t) => `<label class="checkbox small" style="margin-right:14px"><input type="checkbox" name="type" value="${esc(t.code)}" ${t.code === 'cp' ? 'checked disabled' : st.enabledTypes.includes(t.code) ? 'checked' : ''}> ${esc(t.label)}</label>`
+              )
+              .join('')}
+          </div>
+          <button class="btn secondary" type="submit">Enregistrer</button>
+        </form>
+      </div>
       <div class="grid grid-2">
         <div class="card">
           <h2>Valideurs proposés par défaut</h2>
@@ -844,6 +879,16 @@
       e.preventDefault();
       const f = e.target;
       save({ defaultValidator: f.defaultValidator.value, defaultBackup: f.defaultBackup.value }, main.querySelector('#val-msg'));
+    });
+    main.querySelector('#leave-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const checked = [...f.querySelectorAll('input[name="type"]')].filter((i) => !i.disabled && i.checked).map((i) => i.value);
+      const disabledTypes = st.leaveTypes.map((t) => t.code).filter((c) => c !== 'cp' && !checked.includes(c));
+      await save({ cpDayMode: f.cpDayMode.value, disabledTypes }, main.querySelector('#leave-msg'));
+      // Recharge la liste des types d'absence pour toute l'application
+      state.types = await api('/leave-types');
+      state.typeMap = Object.fromEntries(state.types.map((t) => [t.code, t]));
     });
     main.querySelector('#url-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1083,7 +1128,8 @@
 
   // ---------------- Administration : salariés ----------------
   async function pageAdminUsers(main) {
-    const users = await api('/admin/users');
+    const year = state.counterYear || Number(isoToday().slice(0, 4));
+    const users = await api(`/admin/users?year=${year}`);
     const search = main.dataset.search || '';
     const onlyMissing = main.dataset.onlyMissing === '1';
     const filtered = users.filter(
@@ -1103,21 +1149,23 @@
         <div id="email-summary"></div>
         <div class="filters">
           <input type="search" id="search" placeholder="Rechercher un salarié ou une adresse…" value="${esc(search)}" style="min-width:260px">
+          <label class="small" style="display:flex;align-items:center;gap:6px;margin:0">Compteurs de l'année ${yearSelector('users-year', year)}</label>
           <label class="checkbox small"><input type="checkbox" id="only-missing" ${onlyMissing ? 'checked' : ''}> Seulement les salariés sans e-mail</label>
         </div>
         <div class="table-wrap"><table class="responsive">
-          <thead><tr><th>Salarié</th><th>Identifiant</th><th>E-mail</th><th>CP à prendre</th><th>CP en acquisition</th><th>RTT</th><th>En attente</th><th></th></tr></thead>
+          <thead><tr><th>Salarié</th><th>Identifiant</th><th>E-mail</th><th>CP pris ${year}</th><th>CP à venir</th><th>Autres absences</th><th>En attente</th><th></th></tr></thead>
           <tbody>${filtered
             .map((u) => {
-              const b = u.balances;
-              const pend = b.cpCurrent.pending + b.cpNext.pending + b.rtt.pending;
+              const b = u.counters.byType;
+              const pend = Object.values(b).reduce((sum, c) => sum + c.pending, 0);
+              const other = Object.entries(b).filter(([k]) => k !== 'cp').reduce((sum, [, c]) => sum + c.taken + c.upcoming, 0);
               return `<tr class="${u.active ? '' : 'inactive'}">
                 <td data-label="Salarié"><strong>${esc(u.last_name)}</strong> ${esc(u.first_name)} ${u.role === 'admin' ? '<span class="badge admin">Admin</span>' : ''}${u.active ? '' : ' <span class="badge cancelled">Désactivé</span>'}${u.must_change_password ? '<div class="muted small">Jamais connecté / mot de passe provisoire</div>' : ''}</td>
                 <td data-label="Identifiant"><code>${esc(u.username)}</code></td>
                 <td data-label="E-mail"><div class="email-cell"><input type="email" class="email-input ${u.email ? '' : 'empty'}" data-email="${u.id}" value="${esc(u.email || '')}" placeholder="Ajouter une adresse…" aria-label="Adresse e-mail de ${esc(u.first_name)} ${esc(u.last_name)}" autocomplete="off" spellcheck="false"><span class="email-state" aria-hidden="true"></span></div></td>
-                <td class="num" data-label="CP à prendre">${fmtDays(b.cpCurrent.remaining)}</td>
-                <td class="num" data-label="CP en acquisition">${fmtDays(b.cpNext.acquired + b.cpNext.adjustments - b.cpNext.taken)}</td>
-                <td class="num" data-label="RTT">${fmtDays(b.rtt.remaining)}</td>
+                <td class="num" data-label="CP pris">${fmtDays(b.cp.taken)}</td>
+                <td class="num" data-label="CP à venir">${b.cp.upcoming ? fmtDays(b.cp.upcoming) : '–'}</td>
+                <td class="num" data-label="Autres absences">${other ? fmtDays(other) : '–'}</td>
                 <td class="num" data-label="En attente">${pend ? fmtDays(pend) : '–'}</td>
                 <td style="white-space:nowrap"><button class="btn ghost small" data-edit="${u.id}">Gérer</button></td>
               </tr>`;
@@ -1137,6 +1185,10 @@
       }, 200);
     });
     main.querySelector('#add-user').addEventListener('click', () => userForm(null, main));
+    main.querySelector('#users-year').addEventListener('change', (e) => {
+      state.counterYear = Number(e.target.value);
+      pageAdminUsers(main);
+    });
     main.querySelector('#invite-all').addEventListener('click', async () => {
       const eligible = users.filter((u) => u.active && u.must_change_password && u.email);
       const noEmail = users.filter((u) => u.active && u.must_change_password && !u.email).length;
@@ -1230,12 +1282,8 @@
       ${u ? '' : '<div class="field"><label for="f-username">Identifiant</label><input id="f-username" name="username" placeholder="automatique : prenom.nom"><div class="help">Laisser vide pour générer prenom.nom automatiquement.</div></div>'}
       <div class="field"><label for="f-email">E-mail</label><input id="f-email" name="email" type="email" value="${esc(u?.email || '')}" placeholder="facultatif – pour les notifications"></div>
       <div class="row">
-        <div class="field"><label for="f-hire">Date d'entrée</label><input id="f-hire" name="hire_date" type="date" value="${esc(u?.hire_date || '')}"><div class="help">Sert au calcul au prorata des CP la 1<sup>re</sup> année.</div></div>
+        <div class="field"><label for="f-hire">Date d'entrée</label><input id="f-hire" name="hire_date" type="date" value="${esc(u?.hire_date || '')}"><div class="help">Sert au calcul des paniers repas le mois de l'entrée.</div></div>
         <div class="field"><label for="f-role">Rôle</label><select id="f-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>Administrateur</option></select></div>
-      </div>
-      <div class="row">
-        <div class="field"><label for="f-cp">Congés payés par an (jours ouvrés)</label><input id="f-cp" name="cp_days_per_year" type="number" step="0.5" min="0" max="60" value="${esc(u?.cp_days_per_year ?? 25)}"></div>
-        <div class="field"><label for="f-rtt">RTT par an</label><input id="f-rtt" name="rtt_days_per_year" type="number" step="0.5" min="0" max="60" value="${esc(u?.rtt_days_per_year ?? 0)}"></div>
       </div>
       ${u ? `<label class="checkbox"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Compte actif</label>` : ''}`;
   }
@@ -1278,9 +1326,12 @@
   }
 
   async function userPanel(u, main) {
-    const adjustments = await api(`/admin/users/${u.id}/adjustments`);
-    const b = u.balances;
-    const cpPeriods = [b.cpCurrent.leaveYear - 1, b.cpNext.leaveYear - 1];
+    const b = u.counters.byType;
+    const year = u.counters.year;
+    const otherRows = state.types
+      .filter((t) => t.code !== 'cp' && (t.enabled || b[t.code].taken + b[t.code].upcoming + b[t.code].pending > 0))
+      .map((t) => `<dt class="muted">${esc(t.label)} ${year}</dt><dd style="margin:0">${fmtDays(b[t.code].taken + b[t.code].upcoming)} j${b[t.code].pending ? ` (+${fmtDays(b[t.code].pending)} en attente)` : ''}</dd>`)
+      .join('');
     openModal(
       `${u.first_name} ${u.last_name}`,
       `
@@ -1295,48 +1346,11 @@
         <dt class="muted">Identifiant</dt><dd style="margin:0"><code>${esc(u.username)}</code></dd>
         <dt class="muted">E-mail</dt><dd style="margin:0">${esc(u.email || '—')}</dd>
         <dt class="muted">Entrée</dt><dd style="margin:0">${u.hire_date ? frDate(u.hire_date) : 'non renseignée'}</dd>
-        <dt class="muted">Droits</dt><dd style="margin:0">${fmtDays(u.cp_days_per_year)} j CP / an · ${fmtDays(u.rtt_days_per_year)} j RTT / an</dd>
-        <dt class="muted">CP à prendre</dt><dd style="margin:0"><strong>${fmtDays(b.cpCurrent.remaining)} j</strong> (${esc(b.cpCurrent.label.toLowerCase())})</dd>
-        <dt class="muted">CP en acquisition</dt><dd style="margin:0"><strong>${fmtDays(b.cpNext.acquired + b.cpNext.adjustments - b.cpNext.taken)} j</strong></dd>
-        <dt class="muted">RTT ${b.rtt.year}</dt><dd style="margin:0"><strong>${fmtDays(b.rtt.remaining)} j</strong></dd>
+        <dt class="muted">CP pris ${year}</dt><dd style="margin:0"><strong>${fmtDays(b.cp.taken)} j</strong>${b.cp.upcoming ? ` · ${fmtDays(b.cp.upcoming)} j à venir` : ''}${b.cp.pending ? ` · ${fmtDays(b.cp.pending)} j en attente` : ''}</dd>
+        ${otherRows}
       </dl>
-      <h3>Corriger un solde</h3>
-      <p class="muted small">Utilisez une correction pour reprendre les soldes existants lors de la mise en service, reporter des jours ou corriger une erreur (valeur négative pour retirer des jours).</p>
-      <form id="adj-form">
-        <div id="adj-error"></div>
-        <div class="row">
-          <div class="field"><label for="adj-counter">Compteur</label>
-            <select id="adj-counter" name="counter">
-              <option value="cp:${cpPeriods[0]}">CP à prendre (acquis ${cpPeriods[0]}-${cpPeriods[0] + 1})</option>
-              <option value="cp:${cpPeriods[1]}">CP en acquisition (${cpPeriods[1]}-${cpPeriods[1] + 1})</option>
-              <option value="rtt:${b.rtt.year}">RTT ${b.rtt.year}</option>
-              <option value="rtt:${b.rtt.year + 1}">RTT ${b.rtt.year + 1}</option>
-            </select>
-          </div>
-          <div class="field"><label for="adj-days">Jours (+ / −)</label><input id="adj-days" name="days" type="number" step="0.5" required placeholder="ex. 12.5 ou -2"></div>
-        </div>
-        <div class="field"><label for="adj-reason">Motif</label><input id="adj-reason" name="reason" required maxlength="300" placeholder="ex. Reprise du solde au ${frDate(isoToday())}"></div>
-        <button class="btn secondary" type="submit">Ajouter la correction</button>
-      </form>
-      ${
-        adjustments.length
-          ? `<h3 style="margin-top:18px">Corrections enregistrées</h3><div class="table-wrap"><table><thead><tr><th>Compteur</th><th>Jours</th><th>Motif</th><th></th></tr></thead><tbody>
-          ${adjustments
-            .map(
-              (a) => `<tr><td>${a.counter === 'cp' ? `CP ${a.period}-${a.period + 1}` : `RTT ${a.period}`}</td><td class="num">${a.days > 0 ? '+' : ''}${fmtDays(a.days)}</td>
-              <td class="small">${esc(a.reason)}<div class="muted">${esc(a.by_first || '')} ${esc(a.by_last || '')} · ${frDateTime(a.created_at)}</div></td>
-              <td><button class="btn ghost small" data-del-adj="${a.id}" title="Supprimer">✕</button></td></tr>`
-            )
-            .join('')}</tbody></table></div>`
-          : ''
-      }`
+      <p class="muted small">Les droits à congés payés sont calculés et versés par la caisse CIBTP : l'application compte uniquement les jours posés.</p>`
     );
-    const reopen = async () => {
-      const users = await api('/admin/users');
-      pageAdminUsers(main);
-      const fresh = users.find((x) => x.id === u.id);
-      if (fresh) userPanel(fresh, main);
-    };
     $modal.querySelector('#u-edit').addEventListener('click', () => userForm(u, main));
     $modal.querySelector('#u-absence').addEventListener('click', () => pageNewRequest(null, { forUser: u }));
     $modal.querySelector('#u-history').addEventListener('click', () => {
@@ -1365,28 +1379,6 @@
         toast(err.message, 'error');
       }
     });
-    $modal.querySelector('#adj-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const data = formData(e.target);
-      const [counter, period] = data.counter.split(':');
-      try {
-        await api(`/admin/users/${u.id}/adjustments`, {
-          method: 'POST',
-          body: { counter, period: Number(period), days: Number(String(data.days).replace(',', '.')), reason: data.reason },
-        });
-        toast('Correction enregistrée.');
-        reopen();
-      } catch (err) {
-        $modal.querySelector('#adj-error').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
-      }
-    });
-    $modal.querySelectorAll('[data-del-adj]').forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        if (!confirm('Supprimer cette correction ?')) return;
-        await api(`/admin/adjustments/${btn.dataset.delAdj}`, { method: 'DELETE' });
-        reopen();
-      })
-    );
   }
 
   // ---------------- Administration : saisie de paie ----------------
@@ -1409,7 +1401,7 @@
     { key: 'comment', label: 'Observations', short: 'Observations', text: true, wide: true, group: 'obs' },
   ];
   const PAY_GROUPS = [
-    ['repas', ''], ['abs', 'Absences du mois (jours ouvrés)'], ['hs', 'Heures sup.'], ['prime', 'Primes'],
+    ['repas', ''], ['abs', 'Absences du mois (jours)'], ['hs', 'Heures sup.'], ['prime', 'Primes'],
     ['dep', 'Déplacements'], ['acompte', 'Acompte'], ['obs', ''],
   ];
 
@@ -1418,6 +1410,10 @@
     if (!state.payrollMonth) state.payrollMonth = isoToday().slice(0, 7);
     const data = await api(`/admin/payroll/${state.payrollMonth}`);
     const closed = data.status === 'closed';
+    // Colonnes d'absence : types utilisés dans l'entreprise (ex. pas de RTT) ; CP en jours ouvrables si réglé ainsi
+    const COLS = PAY_COLS.filter((c) => !c.key.startsWith('abs_') || (data.absenceColumns || []).includes(c.key.slice(4))).map((c) =>
+      c.key === 'abs_cp' && data.cpUnit === 'ouvrables' ? { ...c, label: 'Congés payés (jours ouvrables)', short: 'CP (ouvrables)' } : c
+    );
     let dirty = false;
     const [y, m] = data.month.split('-').map(Number);
 
@@ -1452,34 +1448,34 @@
         ${
           closed
             ? '<div class="alert success small">Le mois est clôturé : la saisie est figée. Téléchargez le fichier Excel pour l\'envoyer en paie. Pour corriger, rouvrez le mois.</div>'
-            : `<div class="alert info small">Les absences et les paniers repas sont préremplis à partir des congés acceptés (repas = jours ouvrés du mois − absences). Les lignes <em>en italique</em> n'ont pas encore été enregistrées. Pensez à <strong>Enregistrer</strong>, puis à <strong>Clôturer le mois</strong> une fois la saisie terminée.</div>
+            : `<div class="alert info small">Les absences et les paniers repas sont préremplis à partir des congés acceptés (repas = jours ouvrés du mois, du lundi au vendredi, moins les jours d'absence). Les lignes <em>en italique</em> n'ont pas encore été enregistrées. Pensez à <strong>Enregistrer</strong>, puis à <strong>Clôturer le mois</strong> une fois la saisie terminée.</div>
                <div class="filters"><button class="btn ghost small" id="pay-sync">Reprendre les absences depuis les congés acceptés</button></div>`
         }
         <div class="pay-wrap">
           <table class="pay-table">
-            <colgroup><col class="c-name">${PAY_COLS.map((c) => `<col class="${c.text ? (c.wide ? 'c-wide' : 'c-text') : c.key === 'bonus_amount' || c.key === 'advance' ? 'c-money' : 'c-num'}">`).join('')}</colgroup>
+            <colgroup><col class="c-name">${COLS.map((c) => `<col class="${c.text ? (c.wide ? 'c-wide' : 'c-text') : c.key === 'bonus_amount' || c.key === 'advance' ? 'c-money' : 'c-num'}">`).join('')}</colgroup>
             <thead>
-              <tr class="groups"><th class="name-col"></th>${PAY_GROUPS.map(([g, l]) => `<th colspan="${PAY_COLS.filter((c) => c.group === g).length}" class="g-${g}">${esc(l)}</th>`).join('')}</tr>
-              <tr><th class="name-col">Salarié</th>${PAY_COLS.map((c) => `<th title="${esc(c.label)}" class="g-${c.group}">${esc(c.short)}</th>`).join('')}</tr>
+              <tr class="groups"><th class="name-col"></th>${PAY_GROUPS.map(([g, l]) => `<th colspan="${COLS.filter((c) => c.group === g).length}" class="g-${g}">${esc(l)}</th>`).join('')}</tr>
+              <tr><th class="name-col">Salarié</th>${COLS.map((c) => `<th title="${esc(c.label)}" class="g-${c.group}">${esc(c.short)}</th>`).join('')}</tr>
             </thead>
             <tbody>
               ${data.rows
                 .map(
                   (r) => `<tr data-uid="${r.user.id}" class="${r.saved ? '' : 'unsaved'}">
                     <td class="name-col"><strong>${esc(r.user.last_name)}</strong> ${esc(r.user.first_name)}${r.differs ? ' <span class="warn" title="Les absences saisies ne correspondent plus aux congés acceptés dans l\'application">⚠</span>' : ''}</td>
-                    ${PAY_COLS.map((c) => `<td class="g-${c.group}">${cellInput(r, c)}</td>`).join('')}
+                    ${COLS.map((c) => `<td class="g-${c.group}">${cellInput(r, c)}</td>`).join('')}
                   </tr>`
                 )
                 .join('')}
             </tbody>
-            <tfoot><tr><td class="name-col">TOTAL</td>${PAY_COLS.map((c) => `<td data-total="${c.key}">${c.text ? '' : ''}</td>`).join('')}</tr></tfoot>
+            <tfoot><tr><td class="name-col">TOTAL</td>${COLS.map((c) => `<td data-total="${c.key}">${c.text ? '' : ''}</td>`).join('')}</tr></tfoot>
           </table>
         </div>
       </div>`;
 
     const rowsById = Object.fromEntries(data.rows.map((r) => [String(r.user.id), r]));
     const updateTotals = () => {
-      for (const c of PAY_COLS) {
+      for (const c of COLS) {
         if (c.text) continue;
         let t = 0;
         main.querySelectorAll(`tbody input[data-f="${c.key}"]`).forEach((i) => (t += Number(String(i.value).replace(',', '.')) || 0));
@@ -1531,7 +1527,7 @@
     main.querySelector('#pay-sync')?.addEventListener('click', () => {
       main.querySelectorAll('tbody tr[data-uid]').forEach((tr) => {
         const r = rowsById[tr.dataset.uid];
-        for (const c of PAY_COLS.filter((x) => x.group === 'abs')) {
+        for (const c of COLS.filter((x) => x.group === 'abs')) {
           const input = tr.querySelector(`[data-f="${c.key}"]`);
           input.value = c.key === 'absence_details' ? r.computed.details : r.computed.byType[c.key.slice(4)] || 0;
           if (input.type === 'number') input.classList.toggle('has', Number(input.value) > 0);

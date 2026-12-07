@@ -15,9 +15,9 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
   l'adresse de l'application dans les Paramètres : les liens envoyés par e-mail l'utilisent.
 
 **Pour chaque salarié**
-- Tableau de bord des soldes : congés payés à prendre, CP en cours d'acquisition, RTT
-- Demande d'absence : congés payés, RTT, arrêt maladie, événement familial, congé sans solde, absence exceptionnelle, avec gestion des demi-journées
-- Calcul automatique en jours ouvrés (hors week-ends et jours fériés français), avertissement en cas de solde insuffisant
+- Tableau de bord : compteur des congés payés pris, à venir et en attente, et des autres absences, par année
+- Demande d'absence : congés payés, arrêt maladie, événement familial, congé sans solde, absence exceptionnelle, avec gestion des demi-journées
+- Calcul automatique : congés payés en jours ouvrables (lundi → samedi, règle de la caisse du BTP), autres absences en jours ouvrés, hors jours fériés français
 - Suivi et annulation de ses demandes
 - Planning partagé de l'équipe (les collègues voient « Absent », sans le motif)
 - Choix des valideurs à chaque demande : valideur prioritaire (Elodie Cordonnier par défaut) et second valideur
@@ -27,14 +27,13 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
   quand la demande a été traitée
 
 **Pour les administrateurs** (Elodie Cordonnier, Marco Morera)
-- Validation ou refus des demandes (motif obligatoire en cas de refus), avec le solde du salarié et la liste des collègues déjà absents
+- Validation ou refus des demandes (motif obligatoire en cas de refus), avec la liste des collègues déjà absents
 - Un administrateur ne peut pas valider sa propre demande : c'est l'autre administrateur qui le fait
 - Saisie directe d'une absence (ex. arrêt maladie), annulation d'une absence acceptée
-- Gestion des salariés : ajout, modification, désactivation, rôle, date d'entrée, droits CP/RTT
+- Gestion des salariés : ajout, modification, désactivation, rôle, date d'entrée, compteurs de l'année
 - Adresses e-mail visibles et saisissables directement dans la liste des salariés, avec le nombre de salariés
   sans adresse et un filtre pour les retrouver
 - Réinitialisation des mots de passe
-- Corrections de solde (reprise des soldes existants, report, erreur)
 - Export CSV (ouvrable dans Excel) de toutes les absences d'une année
 
 **Paramètres** (onglet réservé aux administrateurs)
@@ -43,19 +42,24 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Adresse de l'application, ajoutée en lien dans les e-mails
 
 **Saisie de paie** (onglet « Paie », réservé aux administrateurs)
-- Chaque fin de mois, saisie par salarié des éléments variables : paniers repas, absences (congés payés, RTT,
+- Chaque fin de mois, saisie par salarié des éléments variables : paniers repas, absences (congés payés,
   maladie, événement familial, sans solde, absence exceptionnelle), heures supplémentaires à 25 % et 50 %, primes
   (montant et motif), grands déplacements, indemnités de trajet, acompte, observations
-- Absences et paniers repas préremplis depuis les congés acceptés (repas = jours ouvrés du mois − absences),
+- Absences et paniers repas préremplis depuis les congés acceptés (repas = jours ouvrés du mois − jours ouvrés d'absence),
   modifiables ; un ⚠ signale une saisie qui ne correspond plus aux congés acceptés
 - « Clôturer le mois » fige la saisie et prévient l'autre administrateur ; le mois peut être rouvert pour correction
 - Export Excel (.xlsx) mis en forme aux couleurs AEROCLIM, avec totaux, prêt à envoyer au cabinet de paie
 
 ## Règles de calcul
 
-- **Congés payés** : 25 jours ouvrés par an (modifiable par salarié), acquis à raison de 2,08 j par mois travaillé sur la période de référence du 1er juin au 31 mai. Les jours acquis sur une période se prennent du 1er juin suivant au 31 mai de l'année d'après. La pose par anticipation est possible (avertissement affiché à l'admin).
-- **RTT** : nombre de jours par an défini pour chaque salarié (0 par défaut), à utiliser dans l'année civile.
-- **Mise en service** : sans date d'entrée renseignée, le salarié est considéré comme présent sur toute la période. **Pensez à saisir les soldes actuels de chacun** (fiche salarié → « Corriger un solde ») pour partir des bons chiffres.
+- **Congés payés** : AEROCLIM relève de la caisse des congés payés du BTP (CIBTP), qui calcule les droits et
+  verse les congés payés. L'application **ne calcule aucun solde** : elle compte les jours posés (pris, à venir,
+  en attente), en **jours ouvrables** (lundi → samedi, hors dimanches et jours fériés) comme la caisse.
+  Le mode de décompte se change dans l'onglet Paramètres (jours ouvrés possibles).
+- **Autres absences** : comptées en jours ouvrés (lundi → vendredi, hors jours fériés).
+- **RTT** : désactivés (pas d'accord RTT dans l'entreprise). Ils peuvent être réactivés dans l'onglet Paramètres,
+  comme les autres types d'absence.
+- Les compteurs d'une année regroupent les absences qui commencent dans cette année.
 
 ## Envoi des e-mails
 
@@ -160,9 +164,9 @@ hors du serveur.
 ```
 server.js          démarrage du serveur
 src/app.js         API (authentification, demandes, administration)
-src/balances.js    calcul des soldes et types d'absence
+src/balances.js    types d'absence, réglages et compteurs de jours posés
 src/payroll.js     saisie mensuelle de paie et export Excel
-src/calendar.js    jours ouvrés et jours fériés
+src/calendar.js    jours ouvrés / ouvrables et jours fériés
 src/db.js          base de données SQLite
 src/seed.js        liste initiale des salariés
 public/            interface web (HTML, CSS, JavaScript)

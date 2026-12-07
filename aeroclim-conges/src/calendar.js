@@ -73,9 +73,10 @@ function isHoliday(dateStr) {
   return Boolean(frenchHolidays(year)[dateStr]);
 }
 
-function isWorkingDay(date) {
+// Jour ouvré (lundi → vendredi) ou, avec { saturday: true }, jour ouvrable (lundi → samedi), hors jours fériés.
+function isWorkingDay(date, { saturday = false } = {}) {
   const dow = date.getUTCDay();
-  if (dow === 0 || dow === 6) return false;
+  if (dow === 0 || (dow === 6 && !saturday)) return false;
   return !isHoliday(formatDate(date));
 }
 
@@ -84,13 +85,13 @@ function isWorkingDay(date) {
  * startPeriod : 'full' (journée entière) | 'pm' (début l'après-midi)
  * endPeriod   : 'full' (journée entière) | 'am' (fin le midi)
  */
-function countWorkingDays(startStr, endStr, startPeriod = 'full', endPeriod = 'full') {
+function countWorkingDays(startStr, endStr, startPeriod = 'full', endPeriod = 'full', opts = {}) {
   const start = parseDate(startStr);
   const end = parseDate(endStr);
   if (!start || !end || end < start) return 0;
   let total = 0;
   for (let d = start; d <= end; d = addDays(d, 1)) {
-    if (!isWorkingDay(d)) continue;
+    if (!isWorkingDay(d, opts)) continue;
     const ds = formatDate(d);
     let value = 1;
     if (ds === startStr && startPeriod === 'pm') value -= 0.5;

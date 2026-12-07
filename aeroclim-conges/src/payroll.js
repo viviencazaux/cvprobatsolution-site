@@ -8,7 +8,7 @@ const ExcelJS = require('exceljs');
 
 const LOGO_FILE = path.join(__dirname, '..', 'public', 'img', 'logo.png');
 const cal = require('./calendar');
-const { LEAVE_TYPES, LEAVE_TYPE_MAP } = require('./balances');
+const { LEAVE_TYPES, LEAVE_TYPE_MAP, leaveSettings, countDays, unitFor } = require('./balances');
 
 const ABSENCE_FIELDS = LEAVE_TYPES.map((t) => ({ field: `abs_${t.code}`, code: t.code, label: t.label }));
 
@@ -49,7 +49,9 @@ function computeAbsences(db, userId, month) {
        ORDER BY start_date`
     )
     .all(userId, to, from);
+  const settings = leaveSettings(db);
   const byType = Object.fromEntries(LEAVE_TYPES.map((t) => [t.code, 0]));
+  let workdaysOff = 0; // jours ouvrés d'absence (lundi → vendredi), pour le calcul des paniers repas
   const details = [];
   for (const r of rows) {
     // On ne garde que la partie de l'absence comprise dans le mois
@@ -57,14 +59,16 @@ function computeAbsences(db, userId, month) {
     const end = r.end_date > to ? to : r.end_date;
     const startPeriod = start === r.start_date ? r.start_period : 'full';
     const endPeriod = end === r.end_date ? r.end_period : 'full';
-    const days = cal.countWorkingDays(start, end, startPeriod, endPeriod);
+    const days = countDays(settings, r.type, start, end, startPeriod, endPeriod);
+    workdaysOff += cal.countWorkingDays(start, end, startPeriod, endPeriod);
     if (!days) continue;
     byType[r.type] = round2((byType[r.type] || 0) + days);
     const label = LEAVE_TYPE_MAP[r.type]?.label || r.type;
     const range = start === end ? `le ${frShort(start)}${startPeriod === 'pm' ? ' ap.-midi' : endPeriod === 'am' ? ' matin' : ''}` : `du ${frShort(start)} au ${frShort(end)}`;
-    details.push(`${label} ${range} (${String(days).replace('.', ',')} j)`);
+    const unit = unitFor(settings, r.type) === 'ouvrables' ? 'j ouvrables' : 'j';
+    details.push(`${label} ${range} (${String(days).replace('.', ',')} ${unit})`);
   }
-  return { byType, details: details.join(' ; ') };
+  return { byType, workdaysOff: round2(workdaysOff), details: details.join(' ; ') };
 }
 
 function workingDaysInMonth(month) {
@@ -74,8 +78,8 @@ function workingDaysInMonth(month) {
 
 /** Valeurs proposées par défaut pour un salarié qui n'a pas encore été saisi. */
 function defaultEntry(db, user, month) {
-  const { byType, details } = computeAbsences(db, user.id, month);
-  const totalAbs = Object.values(byType).reduce((a, b) => a + b, 0);
+  const { byType, details, workdaysOff } = computeAbsences(db, user.id, month);
+  const totalAbs = workdaysOff;
   let worked = workingDaysInMonth(month) - totalAbs;
   // Prorata pour une entrée en cours de mois
   const { from, to } = monthBounds(month);
@@ -114,6 +118,12 @@ function sanitizeEntry(input) {
   out.absence_details = String(input?.absence_details || '').trim().slice(0, 1000);
   out.comment = String(input?.comment || '').trim().slice(0, 500);
   return out;
+}
+
+/** Colonnes d'absence affichées : types utilisés dans l'entreprise, plus ceux qui ont une valeur ce mois-ci. */
+function absenceColumns(db, rows) {
+  const enabled = leaveSettings(db).enabledTypes;
+  return ABSENCE_FIELDS.filter((a) => enabled.includes(a.code) || rows.some((r) => Number(r.entry[a.field]) > 0)).map((a) => a.code);
 }
 
 /** Données du mois : une ligne par salarié (saisie enregistrée ou valeurs proposées). */
@@ -157,6 +167,8 @@ function getMonth(db, month) {
     status: meta?.status || 'draft',
     closed_by: meta?.closed_by ? `${meta.first_name} ${meta.last_name}` : null,
     closed_at: meta?.closed_at || null,
+    absenceColumns: absenceColumns(db, rows),
+    cpUnit: leaveSettings(db).cpDayMode,
     rows,
   };
 }
@@ -200,7 +212,12 @@ async function buildWorkbook(data) {
     { key: 'last_name', header: 'Nom', width: 18 },
     { key: 'first_name', header: 'Prénom', width: 16 },
     { key: 'meals', header: 'Paniers repas', width: 10, num: '0' },
-    ...ABSENCE_FIELDS.map((a) => ({ key: a.field, header: a.label + ' (j)', width: 11, num: '0.0' })),
+    ...ABSENCE_FIELDS.filter((a) => (data.absenceColumns || ABSENCE_FIELDS.map((x) => x.code)).includes(a.code)).map((a) => ({
+      key: a.field,
+      header: a.code === 'cp' && data.cpUnit === 'ouvrables' ? 'Congés payés (j ouvrables)' : `${a.label} (j)`,
+      width: 11,
+      num: '0.0',
+    })),
     { key: 'absence_details', header: 'Détail des absences', width: 42, wrap: true },
     { key: 'overtime_25', header: 'H. sup. 25 %', width: 10, num: '0.00' },
     { key: 'overtime_50', header: 'H. sup. 50 %', width: 10, num: '0.00' },

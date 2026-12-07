@@ -358,7 +358,8 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
         : 0;
     res.json({
       user: publicUser(req.user),
-      balances: bal.computeBalances(db, req.user),
+      counters: bal.computeCounters(db, req.user, Number(req.query.year) || Number(cal.todayStr().slice(0, 4))),
+      leaveSettings: bal.leaveSettings(db),
       unread,
       pendingToReview,
       mailEnabled: Boolean(mailer?.enabled),
@@ -396,7 +397,10 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
   });
 
   // ---------- Référentiels ----------
-  app.get('/api/leave-types', requireAuth, (_req, res) => res.json(bal.LEAVE_TYPES));
+  app.get('/api/leave-types', requireAuth, (_req, res) => {
+    const st = bal.leaveSettings(db);
+    res.json(bal.LEAVE_TYPES.map((t) => ({ ...t, enabled: st.enabledTypes.includes(t.code), unit: bal.unitFor(st, t.code) })));
+  });
 
   app.get('/api/holidays', requireAuth, (req, res) => {
     const year = Number(req.query.year) || Number(cal.todayStr().slice(0, 4));
@@ -405,7 +409,7 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
   });
 
   // ---------- Demandes de congés ----------
-  function validateRequestInput(body) {
+  function validateRequestInput(body, { allowDisabled = false } = {}) {
     const type = String(body?.type || '');
     const start_date = String(body?.start_date || '');
     const end_date = String(body?.end_date || start_date);
@@ -413,13 +417,16 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     const end_period = body?.end_period === 'am' ? 'am' : 'full';
     const comment = String(body?.comment || '').trim().slice(0, 500);
     if (!bal.LEAVE_TYPE_MAP[type]) fail(400, "Type d'absence invalide.");
+    const settings = bal.leaveSettings(db);
+    if (!allowDisabled && !settings.enabledTypes.includes(type)) fail(400, "Ce type d'absence n'est pas utilisé dans l'entreprise.");
     if (!cal.parseDate(start_date) || !cal.parseDate(end_date)) fail(400, 'Dates invalides.');
     if (end_date < start_date) fail(400, 'La date de fin doit être postérieure à la date de début.');
     const spanDays = (cal.parseDate(end_date) - cal.parseDate(start_date)) / 86400000;
     if (spanDays > 366) fail(400, 'Une demande ne peut pas dépasser un an.');
-    const days = cal.countWorkingDays(start_date, end_date, start_period, end_period);
-    if (days <= 0) fail(400, 'La période sélectionnée ne contient aucun jour ouvré.');
-    return { type, start_date, end_date, start_period, end_period, comment, days };
+    const days = bal.countDays(settings, type, start_date, end_date, start_period, end_period);
+    const unit = bal.unitFor(settings, type);
+    if (days <= 0) fail(400, `La période sélectionnée ne contient aucun jour ${unit === 'ouvrables' ? 'ouvrable' : 'ouvré'}.`);
+    return { type, start_date, end_date, start_period, end_period, comment, days, unit };
   }
 
   function findOverlap(userId, input, excludeId = 0) {
@@ -443,27 +450,21 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     return [s, e];
   }
 
-  function buildWarnings(user, input, excludePending = 0) {
+  // Pas de contrôle de solde : les droits à congés payés sont gérés par la caisse CIBTP.
+  function buildWarnings(_user, input) {
     const warnings = [];
-    const available = bal.availableForRequest(db, user, input.type, input.start_date);
-    if (available) {
-      const avail = available.available + excludePending;
-      if (input.days > avail) {
-        warnings.push(`Solde insuffisant : ${avail} jour(s) disponible(s) (${available.label}) pour ${input.days} jour(s) demandé(s).`);
-      }
-    }
     if (input.start_date < cal.todayStr() && input.type !== 'maladie') warnings.push('La demande porte sur des dates passées.');
-    return { warnings, available };
+    return { warnings };
   }
 
   app.post('/api/requests/preview', requireAuth, requirePasswordChanged, (req, res) => {
     const targetUser = req.user.role === 'admin' && req.body?.user_id ? q.userById.get(Number(req.body.user_id)) : req.user;
     if (!targetUser) fail(404, 'Salarié introuvable.');
     const input = validateRequestInput(req.body);
-    const { warnings, available } = buildWarnings(targetUser, input);
+    const { warnings } = buildWarnings(targetUser, input);
     const overlap = findOverlap(targetUser.id, input);
     if (overlap) warnings.unshift(`Chevauche une demande existante : ${describeRequest(overlap)}.`);
-    res.json({ days: input.days, warnings, available, blocking: Boolean(overlap) });
+    res.json({ days: input.days, unit: input.unit, warnings, blocking: Boolean(overlap) });
   });
 
   app.get('/api/requests/mine', requireAuth, (req, res) => {
@@ -696,6 +697,8 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
       defaultValidator: ordered[0]?.id || null,
       defaultBackup: ordered[1]?.id || null,
       appUrl: getSetting('app_url') || appUrl || '',
+      ...bal.leaveSettings(db),
+      leaveTypes: bal.LEAVE_TYPES.map((t) => ({ code: t.code, label: t.label })),
     };
   }
 
@@ -711,6 +714,14 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     if (primary && backup && primary === backup) fail(400, 'Choisissez deux valideurs différents.');
     let url = String(req.body?.appUrl || '').trim().replace(/\/+$/, '');
     if (url && !/^https?:\/\/[^\s/]+/.test(url)) fail(400, "Adresse de l'application invalide (ex. https://conges.aeroclim.fr).");
+    if (req.body?.cpDayMode !== undefined) {
+      if (!['ouvrables', 'ouvres'].includes(req.body.cpDayMode)) fail(400, 'Mode de décompte invalide.');
+      setSetting('cp_day_mode', req.body.cpDayMode);
+    }
+    if (Array.isArray(req.body?.disabledTypes)) {
+      const valid = req.body.disabledTypes.filter((c) => bal.LEAVE_TYPE_MAP[c] && c !== 'cp');
+      setSetting('disabled_types', valid.join(','));
+    }
     setSetting('default_validator_id', primary || '');
     setSetting('default_backup_validator_id', backup || '');
     setSetting('app_url', url);
@@ -818,9 +829,10 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     return { first_name, last_name, email, role, hire_date, cp_days_per_year: cp, rtt_days_per_year: rtt, active };
   }
 
-  admin.get('/users', (_req, res) => {
+  admin.get('/users', (req, res) => {
+    const year = Number(req.query.year) || Number(cal.todayStr().slice(0, 4));
     const users = db.prepare('SELECT * FROM users ORDER BY active DESC, last_name, first_name').all();
-    res.json(users.map((u) => ({ ...publicUser(u), balances: bal.computeBalances(db, u) })));
+    res.json(users.map((u) => ({ ...publicUser(u), counters: bal.computeCounters(db, u, year) })));
   });
 
   admin.post('/users', (req, res) => {
@@ -866,43 +878,6 @@ function createApp({ db, mailer, secureCookies = false, appUrl = '', publicDir =
     });
     audit(req.user.id, 'password_reset', { id: user.id });
     res.json({ temporaryPassword: password, username: user.username });
-  });
-
-  // ---------- Ajustements de soldes ----------
-  admin.get('/users/:id/adjustments', (req, res) => {
-    const rows = db
-      .prepare(
-        `SELECT a.*, u.first_name AS by_first, u.last_name AS by_last FROM balance_adjustments a
-         LEFT JOIN users u ON u.id = a.created_by WHERE a.user_id = ? ORDER BY a.id DESC`
-      )
-      .all(Number(req.params.id));
-    res.json(rows);
-  });
-
-  admin.post('/users/:id/adjustments', (req, res) => {
-    const user = q.userById.get(Number(req.params.id));
-    if (!user) fail(404, 'Salarié introuvable.');
-    const counter = req.body?.counter === 'rtt' ? 'rtt' : 'cp';
-    const days = Number(req.body?.days);
-    const period = Number(req.body?.period);
-    const reason = String(req.body?.reason || '').trim().slice(0, 300);
-    if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 100) fail(400, 'Nombre de jours invalide.');
-    if (Math.round(days * 2) !== days * 2) fail(400, 'Le nombre de jours doit être un multiple de 0,5.');
-    if (!Number.isInteger(period) || period < 2000 || period > 2100) fail(400, 'Période invalide.');
-    if (!reason) fail(400, 'Merci de préciser le motif de la correction.');
-    db.prepare('INSERT INTO balance_adjustments (user_id, counter, period, days, reason, created_by) VALUES (?, ?, ?, ?, ?, ?)').run(
-      user.id, counter, period, days, reason, req.user.id
-    );
-    audit(req.user.id, 'balance_adjusted', { user_id: user.id, counter, period, days });
-    res.status(201).json({ balances: bal.computeBalances(db, user) });
-  });
-
-  admin.delete('/adjustments/:id', (req, res) => {
-    const row = db.prepare('SELECT * FROM balance_adjustments WHERE id = ?').get(Number(req.params.id));
-    if (!row) fail(404, 'Correction introuvable.');
-    db.prepare('DELETE FROM balance_adjustments WHERE id = ?').run(row.id);
-    audit(req.user.id, 'balance_adjustment_deleted', row);
-    res.json({ ok: true });
   });
 
   // ---------- Export CSV ----------

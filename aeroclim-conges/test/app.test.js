@@ -29,11 +29,26 @@ test('décompte en jours ouvrés avec week-end, férié et demi-journées', () =
   assert.equal(cal.countWorkingDays('2026-03-07', '2026-03-08'), 0); // week-end
 });
 
-test('acquisition des CP : 25 jours sur 12 mois, prorata à l’embauche', () => {
-  const user = { cp_days_per_year: 25, hire_date: null };
-  assert.equal(bal.cpAcquired(user, 2025, null), 25);
-  assert.equal(bal.cpAcquired(user, 2026, '2026-11-26'), 10.42); // juin → octobre = 5 mois
-  assert.equal(bal.cpAcquired({ ...user, hire_date: '2025-09-20' }, 2025, null), 16.67); // octobre → mai = 8 mois
+test('décompte des CP en jours ouvrables (règle BTP) et des autres absences en jours ouvrés', () => {
+  const ouvrables = { cpDayMode: 'ouvrables', enabledTypes: ['cp'] };
+  const ouvres = { cpDayMode: 'ouvres', enabledTypes: ['cp'] };
+  // Une semaine complète du lundi au dimanche : 6 jours ouvrables, 5 jours ouvrés
+  assert.equal(bal.countDays(ouvrables, 'cp', '2027-03-01', '2027-03-07'), 6);
+  assert.equal(bal.countDays(ouvres, 'cp', '2027-03-01', '2027-03-07'), 5);
+  assert.equal(bal.countDays(ouvrables, 'maladie', '2027-03-01', '2027-03-07'), 5);
+  // Deux semaines du lundi au samedi : 12 jours ouvrables
+  assert.equal(bal.countDays(ouvrables, 'cp', '2027-03-01', '2027-03-13'), 12);
+  // Samedi seul : 1 jour ouvrable ; jour férié (14 juillet 2027, mercredi) exclu
+  assert.equal(bal.countDays(ouvrables, 'cp', '2027-03-06', '2027-03-06'), 1);
+  assert.equal(bal.countDays(ouvrables, 'cp', '2027-07-12', '2027-07-17'), 5);
+});
+
+test('réglages par défaut : CP en jours ouvrables, RTT désactivés', () => {
+  const db = openDatabase(':memory:');
+  const st = bal.leaveSettings(db);
+  assert.equal(st.cpDayMode, 'ouvrables');
+  assert.ok(!st.enabledTypes.includes('rtt'));
+  assert.ok(st.enabledTypes.includes('cp') && st.enabledTypes.includes('maladie'));
 });
 
 test('identifiants générés', () => {
@@ -121,8 +136,11 @@ test('parcours complet : demande, validation, soldes, planning', async () => {
     const reqId = r.data.request.id;
 
     // Chevauchement refusé, mais demi-journées adjacentes acceptées
-    r = await emp('/requests', { method: 'POST', body: { type: 'rtt', start_date: '2027-03-05', end_date: '2027-03-05' } });
+    r = await emp('/requests', { method: 'POST', body: { type: 'maladie', start_date: '2027-03-05', end_date: '2027-03-05' } });
     assert.equal(r.status, 409);
+    // RTT désactivés par défaut (entreprise du BTP sans accord RTT)
+    r = await emp('/requests', { method: 'POST', body: { type: 'rtt', start_date: '2027-04-05', end_date: '2027-04-05' } });
+    assert.equal(r.status, 400);
 
     // Les non-admins n'accèdent pas à l'administration
     r = await emp('/admin/users');
@@ -142,10 +160,16 @@ test('parcours complet : demande, validation, soldes, planning', async () => {
     r = await emp('/notifications');
     assert.match(r.data[0].message, /acceptée/);
 
-    // Correction de solde
+    // Compteurs : uniquement les jours posés (pas de calcul de droits)
     const userId = db.prepare("SELECT id FROM users WHERE username='adrien.achard'").get().id;
-    r = await elodie(`/admin/users/${userId}/adjustments`, { method: 'POST', body: { counter: 'rtt', period: 2027, days: 3, reason: 'Reprise' } });
-    assert.equal(r.status, 201);
+    r = await emp('/me?year=2027');
+    assert.deepEqual(r.data.counters.byType.cp, { taken: 0, upcoming: 5, pending: 0 });
+    assert.equal(r.data.balances, undefined);
+    r = await elodie('/admin/users?year=2027');
+    assert.equal(r.data.find((u) => u.id === userId).counters.byType.cp.upcoming, 5);
+    // Les corrections de solde n'existent plus
+    r = await elodie(`/admin/users/${userId}/adjustments`, { method: 'POST', body: { counter: 'cp', period: 2027, days: 3, reason: 'x' } });
+    assert.equal(r.status, 404);
 
     // Planning : un collègue voit l'absence sans le motif
     const theo = await loginAndSetPassword(base, 'theo.doudoux', passwords['theo.doudoux']);
@@ -198,7 +222,7 @@ test('saisie de paie : préremplissage, enregistrement, clôture, export Excel',
     assert.equal(julia.saved, false);
     assert.equal(julia.entry.abs_cp, 3);
     assert.equal(julia.entry.meals, 19);
-    assert.match(julia.entry.absence_details, /Congés payés du 01\/03 au 03\/03 \(3 j\)/);
+    assert.match(julia.entry.absence_details, /Congés payés du 01\/03 au 03\/03 \(3 j ouvrables\)/);
 
     // Valeur invalide refusée
     r = await elodie('/admin/payroll/2027-03', { method: 'PUT', body: { entries: [{ user_id: juliaId, meals: -2 }] } });
@@ -667,6 +691,32 @@ test('adresse Gmail : le serveur de Gmail est imposé même si un autre fourniss
     } finally {
       srv.close();
     }
+  } finally {
+    server.close();
+  }
+});
+
+test('paramètres : réactivation des RTT et passage des CP en jours ouvrés', async () => {
+  const { server, base, passwords } = await startServer();
+  try {
+    const elodie = await loginAndSetPassword(base, 'elodie.cordonnier', passwords['elodie.cordonnier']);
+    const emp = await loginAndSetPassword(base, 'bruno.salvado', passwords['bruno.salvado']);
+    // Par défaut : une semaine du lundi au samedi = 6 jours ouvrables
+    let r = await emp('/requests/preview', { method: 'POST', body: { type: 'cp', start_date: '2027-03-01', end_date: '2027-03-06' } });
+    assert.equal(r.data.days, 6);
+    assert.equal(r.data.unit, 'ouvrables');
+    r = await emp('/leave-types');
+    assert.equal(r.data.find((t) => t.code === 'rtt').enabled, false);
+
+    r = await elodie('/admin/settings', { method: 'PUT', body: { cpDayMode: 'ouvres', disabledTypes: [] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.cpDayMode, 'ouvres');
+    r = await emp('/requests/preview', { method: 'POST', body: { type: 'cp', start_date: '2027-03-01', end_date: '2027-03-06' } });
+    assert.equal(r.data.days, 5);
+    r = await emp('/requests', { method: 'POST', body: { type: 'rtt', start_date: '2027-04-05', end_date: '2027-04-05' } });
+    assert.equal(r.status, 201);
+    // Un salarié ne peut pas modifier les réglages
+    assert.equal((await emp('/admin/settings', { method: 'PUT', body: { cpDayMode: 'ouvrables' } })).status, 403);
   } finally {
     server.close();
   }
