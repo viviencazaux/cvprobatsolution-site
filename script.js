@@ -1,60 +1,64 @@
 const header = document.querySelector("[data-header]");
 const nav = document.querySelector("[data-nav]");
 const navToggle = document.querySelector("[data-nav-toggle]");
-const year = document.querySelector("[data-year]");
+const menuLabel = navToggle.querySelector(".sr-only");
 const form = document.querySelector("[data-contact-form]");
 const formNote = document.querySelector("[data-form-note]");
 
-if (year) {
-  year.textContent = new Date().getFullYear();
+document.querySelector("[data-year]").textContent = new Date().getFullYear();
+
+function setMenu(open) {
+  nav.classList.toggle("is-open", open);
+  navToggle.setAttribute("aria-expanded", String(open));
+  menuLabel.textContent = open ? "Fermer le menu" : "Ouvrir le menu";
 }
 
-const updateHeader = () => {
-  header?.classList.toggle("is-scrolled", window.scrollY > 20);
-};
-
-updateHeader();
-window.addEventListener("scroll", updateHeader, { passive: true });
-
-navToggle?.addEventListener("click", () => {
-  const isOpen = nav?.classList.toggle("is-open");
-  navToggle.setAttribute("aria-expanded", String(Boolean(isOpen)));
-});
-
-nav?.querySelectorAll("a").forEach((link) => {
-  link.addEventListener("click", () => {
-    nav.classList.remove("is-open");
-    navToggle?.setAttribute("aria-expanded", "false");
-  });
-});
-
-form?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const data = new FormData(form);
-  const name = String(data.get("name") || "").trim();
-  const email = String(data.get("email") || "").trim();
-  const phone = String(data.get("phone") || "").trim();
-  const subject = String(data.get("subject") || "").trim();
-  const location = String(data.get("location") || "").trim();
-  const message = String(data.get("message") || "").trim();
-  const body = [
-    `Nom / société : ${name}`,
-    `Email : ${email}`,
-    phone ? `Téléphone : ${phone}` : null,
-    `Type de demande : ${subject}`,
-    location ? `Localisation du projet : ${location}` : null,
-    "",
-    "Message :",
-    message,
-  ]
-    .filter(Boolean)
-    .join("\r\n");
-
-  const mailSubject = `Demande de contact - ${subject}`;
-  const mailto = `mailto:cvprobatsolution@outlook.fr?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(body)}`;
-  window.location.href = mailto;
-
-  if (formNote) {
-    formNote.textContent = "Votre messagerie va s'ouvrir avec un message prêt à envoyer.";
+navToggle.hidden = false;
+navToggle.addEventListener("click", () => setMenu(!nav.classList.contains("is-open")));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && nav.classList.contains("is-open")) {
+    setMenu(false);
+    navToggle.focus();
   }
 });
+function closeOutside(event) {
+  if (nav.classList.contains("is-open") && !navToggle.contains(event.target) &&
+      (!nav.contains(event.target) || event.target.closest("a"))) {
+    setMenu(false);
+  }
+}
+document.addEventListener("click", closeOutside);
+document.addEventListener("focusin", (event) => {
+  if (!nav.contains(event.target)) closeOutside(event);
+});
+window.matchMedia("(max-width: 980px)").addEventListener("change", () => setMenu(false));
+
+// Le site prépare un brouillon local. Aucun champ ne doit partir en requête HTTP.
+for (const name of ["name", "message"]) {
+  const input = form.elements.namedItem(name);
+  input.addEventListener("input", () => {
+    const blank = input.value && !input.value.trim();
+    input.setCustomValidity(blank ? "Veuillez renseigner ce champ." : "");
+  });
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const data = new FormData(form);
+  const field = (key) => String(data.get(key) || "").trim();
+  const subject = field("subject");
+  const body = [
+    `Nom / société : ${field("name")}`,
+    `Email : ${field("email")}`,
+    field("phone") && `Téléphone : ${field("phone")}`,
+    `Type de demande : ${subject}`,
+    field("location") && `Localisation du projet : ${field("location")}`,
+    "Message :",
+    field("message"),
+  ].filter(Boolean).join("\r\n");
+
+  const mailSubject = encodeURIComponent(`Demande de contact - ${subject}`);
+  window.location.href = `mailto:cvprobatsolution@outlook.fr?subject=${mailSubject}&body=${encodeURIComponent(body)}`;
+  formNote.textContent = "Envoyez le brouillon depuis votre messagerie. Si elle ne s’ouvre pas, écrivez à cvprobatsolution@outlook.fr.";
+});
+form.hidden = false;

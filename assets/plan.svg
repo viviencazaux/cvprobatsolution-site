@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="366" viewBox="0 0 510 366" fill="none" stroke="#73d9e8">
+  <defs>
+    <pattern id="hachures" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 5 5 0" stroke-width=".6"/>
+    </pattern>
+    <g id="cote" stroke-width=".9"><path d="m-4 4 8-8M-10 0h20M0-10v20"/></g>
+    <g id="marche"><path d="M0 0h48"/></g>
+  </defs>
+  <g stroke-width=".7">
+    <g stroke-dasharray="14 5 2 5" opacity=".8">
+      <path d="M0 142h510M0 280h510M124 54v312M297 0v366M444 0v366"/>
+    </g>
+    <path d="M52 93h480M75 41v345M245 51h300M124 88v61M297 40v112M444 40v99M504 40v99M70 142h80M70 280h57"/>
+    <use href="#cote" x="75" y="142"/><use href="#cote" x="75" y="280"/>
+    <use href="#cote" x="124" y="93"/><use href="#cote" x="297" y="93"/><use href="#cote" x="444" y="93"/>
+    <use href="#cote" x="297" y="51"/><use href="#cote" x="504" y="51"/>
+  </g>
+  <g stroke-width="1.5" fill="url(#hachures)">
+    <path d="M117 385V263h14v11h71v12h-71v99ZM117 212v-76h46v12h-32v64Z"/>
+    <path d="M230 136h112v12h-40v61h-10v-61h-62ZM402 136h126v12h-79v85h-10v-85h-37Z"/>
+    <path d="M253 274h39v-14h10v14h78v12h-78v106h-10V286h-39ZM439 274h73v12h-73Z"/>
+  </g>
+  <g stroke-width="1">
+    <path d="M163 138h67m-67 4h67m-67 4h67m-33.5-8v8M342 138h60m-60 4h60m-60 4h60m-30-8v8M119 212v51m5-51v51m5-51v51"/>
+    <path d="M202 274v-51a51 51 0 0 1 51 51M302 209h51a51 51 0 0 1-51 51M439 286v59a59 59 0 0 1-59-59"/>
+    <path d="M302 293h90v120h-90M347 293v120M324 398v-92m-5 6 5-6 5 6"/>
+    <g transform="translate(347 302) scale(.93 1)">
+      <use href="#marche"/><use href="#marche" y="9"/><use href="#marche" y="18"/><use href="#marche" y="27"/><use href="#marche" y="36"/><use href="#marche" y="45"/><use href="#marche" y="54"/><use href="#marche" y="63"/>
+    </g>
+    <g transform="translate(302 302) scale(.93 1)">
+      <use href="#marche"/><use href="#marche" y="9"/><use href="#marche" y="18"/><use href="#marche" y="27"/><use href="#marche" y="36"/><use href="#marche" y="45"/><use href="#marche" y="54"/><use href="#marche" y="63"/>
+    </g>
+  </g>
+</svg>
