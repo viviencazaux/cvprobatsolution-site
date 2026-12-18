@@ -8,7 +8,7 @@ services:
     expose:
       - "80"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      test: ["CMD", "wget", "-Y", "off", "-q", "--spider", "http://127.0.0.1/health", "http://127.0.0.1/"]
       interval: 30s
       timeout: 3s
       retries: 3

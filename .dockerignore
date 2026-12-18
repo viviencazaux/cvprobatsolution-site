@@ -8,3 +8,10 @@ node-server-*.log
 server-*.log
 serve-site.ps1
 static-server.mjs
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx

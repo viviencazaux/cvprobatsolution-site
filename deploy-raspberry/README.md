@@ -50,7 +50,7 @@ Depuis ton PC, envoie ce dossier et le site vers le Raspberry.
 Exemple avec l'IP Tailscale :
 
 ```powershell
-scp -r index.html styles.css script.js assets deploy-raspberry pi@100.105.137.66:/home/pi/cvprobatsolution-deploy/
+scp -r index.html mentions-legales.html politique-confidentialite.html styles.css script.js animations.js legal-config.js robots.txt sitemap.xml assets deploy-raspberry pi@100.105.137.66:/home/pi/cvprobatsolution-deploy/
 ```
 
 Si l'utilisateur Raspberry n'est pas `pi`, remplace `pi`.

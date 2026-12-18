@@ -12,5 +12,8 @@ COPY robots.txt /usr/share/nginx/html/robots.txt
 COPY sitemap.xml /usr/share/nginx/html/sitemap.xml
 COPY assets /usr/share/nginx/html/assets
 
+# Un checkout avec umask 077 ne doit pas rendre les fichiers publics illisibles pour Nginx.
+RUN chmod -R a+rX /usr/share/nginx/html
+
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1/health || exit 1
+  CMD wget -Y off -q --spider http://127.0.0.1/health http://127.0.0.1/ || exit 1

@@ -24,12 +24,11 @@ fi
 echo "Creation du dossier du site..."
 sudo mkdir -p "${SITE_ROOT}"
 sudo rsync -av --delete \
-  --exclude "deploy-raspberry" \
-  --exclude "design-preview" \
-  --exclude ".git" \
-  --exclude "access.log" \
-  --exclude "node-server-*.log" \
-  --exclude "server-*.log" \
+  --include "/index.html" --include "/mentions-legales.html" --include "/politique-confidentialite.html" \
+  --include "/styles.css" --include "/script.js" --include "/animations.js" --include "/legal-config.js" \
+  --include "/robots.txt" --include "/sitemap.xml" --include "/assets/" --include "/assets/fonts/" \
+  --include "/assets/*.jpg" --include "/assets/*.png" --include "/assets/*.webp" --include "/assets/*.svg" \
+  --include "/assets/fonts/*.woff2" --include "/assets/fonts/OFL.txt" --exclude "*" \
   "${PROJECT_DIR}/" "${SITE_ROOT}/"
 
 sudo chown -R www-data:www-data "${SITE_ROOT}"
