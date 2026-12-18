@@ -432,6 +432,7 @@ details p { padding-bottom: 1.35rem; }
   .field, .dossier { grid-template-columns: 1fr 1fr; }
 }
 @media (min-width: 761px) and (max-width: 880px) {
+  .contact { grid-template-columns: 1fr 1fr; }
   .hero-actions .text-link { display: none; }
 }
 @media (max-width: 760px) {
@@ -490,6 +491,9 @@ details p { padding-bottom: 1.35rem; }
   .services .section-heading { gap: .6rem; }
   .services .section-heading .text-link .icon { display: none; }
   .direct { gap: .5rem; }
+}
+@media (max-width: 350px) {
+  .direct .icon { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .contact-link { transition: background-color .18s ease; }

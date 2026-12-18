@@ -58,7 +58,7 @@ form.addEventListener("submit", (event) => {
   ].filter(Boolean).join("\r\n");
 
   const mailSubject = encodeURIComponent(`Demande de contact - ${subject}`);
-  window.location.href = `mailto:cvprobatsolution@outlook.fr?subject=${mailSubject}&body=${encodeURIComponent(body)}`;
-  formNote.textContent = "Envoyez le brouillon depuis votre messagerie. Si elle ne s’ouvre pas, écrivez à cvprobatsolution@outlook.fr.";
+  window.location.href = `mailto:vivien.cazaux@cvprobatsolution.fr?subject=${mailSubject}&body=${encodeURIComponent(body)}`;
+  formNote.textContent = "Envoyez le brouillon depuis votre messagerie. Si elle ne s’ouvre pas, écrivez à vivien.cazaux@cvprobatsolution.fr.";
 });
 form.hidden = false;

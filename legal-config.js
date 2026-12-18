@@ -11,7 +11,7 @@ window.CVP_LEGAL_CONFIG = {
   registeredOffice: "2 avenue de Villeneuve, 91940 Gometz-le-Châtel",
   publicationDirector: "Vivien Cazaux Vallée",
   president: "Vivien Cazaux Vallée",
-  email: "cvprobatsolution@outlook.fr",
+  email: "vivien.cazaux@cvprobatsolution.fr",
   phone: "07 85 91 62 63",
   website: "www.cvprobatsolution.fr",
   hostingMode: "Auto-hébergement par l'éditeur via infrastructure personnelle sécurisée",
