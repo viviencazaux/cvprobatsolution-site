@@ -49,18 +49,19 @@ export async function mountAbsenceForm(root, { mode, employees = [], selected = 
           <div id="f-calendar"></div>
           <div id="f-halves" class="halves" hidden></div>
         </fieldset>
+        <div class="block field"><label for="f-comment" class="legend">Un commentaire ? <small>facultatif</small></label>
+          <textarea id="f-comment" name="comment" rows="3" maxlength="500" placeholder="${admin ? 'Exemple : fermeture annuelle' : 'Une précision utile pour la personne qui valide'}"></textarea></div>
+      </div>
+      <aside class="absence-summary"><div id="f-summary" aria-live="polite"></div>
         ${!admin &&
         html`<fieldset class="block"><legend>Qui doit valider ?</legend>
-          <div class="dates validators">
+          <div class="validators">
             <div class="field"><label for="validator_id">Valideur prioritaire</label><select id="validator_id" name="validator_id">${validators.validators.map((v) => option(v, validators.defaultPrimary))}</select></div>
             <div class="field"><label for="backup_validator_id">Second valideur</label><select id="backup_validator_id" name="backup_validator_id"><option value="">Personne d'autre</option>${validators.validators.map((v) => option(v, validators.defaultBackup))}</select></div>
           </div>
           <p class="field-help">Les deux personnes sont prévenues. La seconde peut répondre si la première est absente.</p>
         </fieldset>`}
-        <div class="block field"><label for="f-comment" class="legend">Un commentaire ? <small>facultatif</small></label>
-          <textarea id="f-comment" name="comment" rows="3" maxlength="500" placeholder="${admin ? 'Exemple : fermeture annuelle' : 'Une précision utile pour la personne qui valide'}"></textarea></div>
-      </div>
-      <aside class="absence-summary" aria-live="polite"><div id="f-summary"></div><div id="f-error"></div>
+        <div id="f-error" aria-live="polite"></div>
         <button type="submit" class="btn btn-primary btn-lg" id="f-submit" disabled>${admin ? "Enregistrer l'absence" : 'Envoyer ma demande'}</button>
         ${admin && html`<p class="muted small">L'absence est acceptée d'office et la personne est prévenue.</p>`}
       </aside>

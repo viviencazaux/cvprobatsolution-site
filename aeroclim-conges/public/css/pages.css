@@ -197,7 +197,8 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 .block.field { gap: 0; }
 .block.field > .legend { display: flex; align-items: baseline; gap: 8px; }
 .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.dates + .field-help { margin-top: 10px; }
+.validators { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 16px; }
+.dates + .field-help, .validators + .field-help { margin-top: 10px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 10px; }
 .kinds label { position: relative; cursor: pointer; }
 .kinds input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; }
@@ -226,7 +227,6 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
   .absence-admin .absence-fields { padding: 0; }
   .kinds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .dates { gap: 12px; }
-  .dates.validators { grid-template-columns: minmax(0, 1fr); }
 }
 
 .picker { border: 1px solid var(--ligne-2); border-radius: var(--r-s); }
@@ -245,8 +245,8 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 .cal-week span { padding: 4px 0; text-align: center; font-size: 13px; color: var(--encre-2); }
 .cal-days { row-gap: 3px; }
 .cal-days button { position: relative; height: 44px; padding: 0 0 5px; border: 0; background: none; font-weight: 550; font-variant-numeric: tabular-nums; }
-.cal-days button:hover { background: var(--givre-2); border-radius: var(--r-s); }
-.cal-days .is-sunday, .cal-days .is-holiday { color: #7c8993; }
+.cal-days button:not(.in-range, .is-start, .is-end):hover { background: var(--givre-2); border-radius: var(--r-s); }
+.cal-days .is-sunday, .cal-days .is-holiday { color: var(--encre-2); font-weight: 400; }
 .cal-days .is-holiday { background: repeating-linear-gradient(135deg, #e8eef1 0 4px, transparent 4px 8px); border-radius: var(--r-s); }
 .cal-days .is-today { font-weight: 800; text-decoration: underline; text-decoration-thickness: 3px; text-decoration-color: var(--rouge); text-underline-offset: 4px; }
 .cal-days .is-mine { box-shadow: inset 0 0 0 2px var(--rouge); border-radius: var(--r-s); }
