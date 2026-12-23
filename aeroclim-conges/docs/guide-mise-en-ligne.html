@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>AEROCLIM Congés – Guide de mise en ligne</title>
+<!-- Source du fichier GUIDE-MISE-EN-LIGNE.pdf : l'ouvrir dans Chrome, puis Imprimer > Enregistrer au format PDF (A4, arrière-plans activés). -->
+<style>
+@font-face { font-family: Archivo; src: url('../public/fonts/archivo-latin.woff2') format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; }
+@page { size: A4; margin: 15mm 16mm 16mm; }
+@page :first { margin: 0 0 16mm; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; color: #1e1d1b; font: 400 10.4pt/1.5 Archivo, Arial, sans-serif; }
+a { color: #236190; }
+h1 { margin: 0; font-size: 25pt; font-weight: 750; font-stretch: 88%; line-height: 1.1; letter-spacing: -.01em; }
+h2 { margin: 0 0 2.5mm; font-size: 15.5pt; font-weight: 720; font-stretch: 92%; line-height: 1.2; break-after: avoid; }
+h3 { margin: 4.5mm 0 1.2mm; font-size: 11pt; font-weight: 700; break-after: avoid; }
+p { margin: 0 0 2.4mm; }
+ul, ol { margin: 0 0 2.6mm; padding-left: 5.4mm; }
+li { margin-bottom: 1mm; }
+.first { padding: 0 16mm; }
+.cover { margin: 0 0 8mm; padding: 13mm 16mm 11mm; background: #cd2b29; color: #fff; display: flex; align-items: center; gap: 12mm; }
+.cover img { width: 62mm; height: auto; flex: none; }
+.cover p { margin: 2mm 0 0; font-size: 11.5pt; }
+section { margin-top: 8.5mm; }
+.step h2 { display: flex; align-items: center; gap: 3.2mm; }
+.step h2 b { flex: none; width: 8.6mm; height: 8.6mm; border-radius: 50%; background: #fbed4e; font-size: 12.5pt; line-height: 8.6mm; text-align: center; }
+.new-page { break-before: page; margin-top: 0; }
+table { width: 100%; border-collapse: collapse; margin: 1mm 0 3.4mm; font-size: 9.8pt; }
+th, td { padding: 1.9mm 2.4mm; border-bottom: .25mm solid #d5dfe5; text-align: left; vertical-align: top; }
+thead th { background: #1e1d1b; color: #fff; font-weight: 600; border: 0; }
+tr { break-inside: avoid; }
+td:first-child { font-weight: 600; }
+.plain td:first-child { width: 34%; }
+.tech td:first-child { width: 23%; }
+.note { margin: 3mm 0; padding: 2.8mm 3.6mm; border-radius: 2mm; background: #fefadb; break-inside: avoid; }
+.note.stop { background: #fbeceb; }
+.note p:last-child, .copy p:last-child { margin: 0; }
+.copy { margin: 2.5mm 0 3.5mm; padding: 4mm 5mm; border: .35mm solid #9fb0ba; border-radius: 2mm; background: #f1f5f7; break-inside: avoid; }
+.copy table { margin: 1mm 0 2.4mm; background: #fff; }
+.screen { margin: 2.5mm 0 3.5mm; padding: 3.4mm 4.4mm; border-radius: 2mm; background: #1e1d1b; color: #f4f1e8; font: 8.6pt/1.5 Consolas, 'DejaVu Sans Mono', monospace; white-space: pre-wrap; break-inside: avoid; }
+.screen b { color: #fbed4e; font-weight: 400; }
+.screen i { color: #8fd6a6; font-style: normal; }
+figure { margin: 3mm 0; break-inside: avoid; }
+figure img { width: 100%; border: .25mm solid #d5dfe5; border-radius: 2mm; }
+code { font: 8.9pt Consolas, 'DejaVu Sans Mono', monospace; background: #f1f5f7; padding: .2mm 1mm; border-radius: .8mm; overflow-wrap: anywhere; }
+.muted { color: #55606a; }
+</style>
+</head>
+<body>
+<header class="cover">
+  <img src="../public/img/logo-aeroclim.webp" alt="AEROCLIM">
+  <div><h1>Mettre l'application en ligne</h1><p>Guide pas à pas de l'application de gestion des congés</p></div>
+</header>
+
+<div class="first">
+<p>À la fin de ce guide, chaque salarié ouvrira <strong>https://conges.aeroclim.fr</strong> depuis son téléphone ou son ordinateur, sans rien installer. L'application tournera jour et nuit sur un petit serveur loué chez OVHcloud, et non plus sur votre ordinateur.</p>
+
+<table>
+  <thead><tr><th>Étape</th><th>Qui s'en occupe</th><th>Résultat</th></tr></thead>
+  <tbody>
+    <tr><td>1. Commander le serveur</td><td>Vous</td><td>OVHcloud envoie un e-mail avec l'adresse du serveur</td></tr>
+    <tr><td>2. Installer l'application</td><td>Vous, en double-cliquant sur un fichier</td><td>L'application est en ligne, à une adresse provisoire</td></tr>
+    <tr><td>3. Relier le nom de domaine</td><td>La personne qui gère aeroclim.fr</td><td>L'application passe seule à conges.aeroclim.fr</td></tr>
+    <tr><td>4. Ouvrir l'accès aux salariés</td><td>Un administrateur</td><td>Chacun reçoit un lien pour créer son mot de passe</td></tr>
+  </tbody>
+</table>
+
+<div class="note"><p><strong>Avant de commencer.</strong> Testez cette version sur votre ordinateur. Faites ensuite l'installation <strong>depuis ce même ordinateur, dans ce même dossier</strong> : c'est lui qui contient les comptes, les adresses e-mail et le réglage de la boîte d'envoi à transmettre au serveur.</p></div>
+
+<section class="step">
+  <h2><b>1</b>Commander le serveur</h2>
+  <p>Sur <a href="https://www.ovhcloud.com/fr/vps/">ovhcloud.com/fr/vps</a>, commandez un « VPS » (serveur privé virtuel) avec ces choix :</p>
+  <table class="plain">
+    <tbody>
+      <tr><td>Offre</td><td><strong>VPS-1</strong>, la plus petite. Elle suffit pour une quarantaine de salariés. Affichée à partir de 3,81 € HT par mois en décembre 2026 : vérifiez le prix au moment de commander.</td></tr>
+      <tr><td>Système d'exploitation</td><td><strong>Ubuntu 24.04</strong> ou <strong>Ubuntu 26.04</strong>, seul. Ne prenez ni Windows, ni une image avec Plesk, cPanel ou une autre application déjà installée.</td></tr>
+      <tr><td>Localisation</td><td>France</td></tr>
+      <tr><td>Options</td><td>Aucune n'est nécessaire.</td></tr>
+      <tr><td>Compte client</td><td>Créez-le au nom de l'entreprise, avec une adresse e-mail de l'entreprise : le serveur ne doit pas dépendre du compte d'une seule personne.</td></tr>
+    </tbody>
+  </table>
+  <p>Quand le serveur est prêt, OVHcloud envoie un e-mail. Gardez-le ouvert : il contient l'<strong>adresse IP</strong> du serveur (quatre nombres séparés par des points), le <strong>nom d'utilisateur</strong> (<code>ubuntu</code>) et un lien vers le <strong>mot de passe provisoire</strong>.</p>
+</section>
+</div>
+
+<section class="step new-page">
+  <h2><b>2</b>Installer l'application</h2>
+  <p>Dans le dossier de l'application, double-cliquez sur <strong>mettre-en-ligne-windows.bat</strong>. Une fenêtre noire pose les questions une par une :</p>
+  <table class="plain">
+    <thead><tr><th>Question</th><th>Réponse</th></tr></thead>
+    <tbody>
+      <tr><td>Adresse IP du serveur</td><td>Celle de l'e-mail d'OVHcloud</td></tr>
+      <tr><td>Nom d'utilisateur du serveur</td><td>Touche <strong>Entrée</strong> pour garder <code>ubuntu</code></td></tr>
+      <tr><td>Adresse voulue pour l'application</td><td>Touche <strong>Entrée</strong> pour garder <code>conges.aeroclim.fr</code></td></tr>
+      <tr><td>Mots de passe du serveur</td><td>Voir ci-dessous : le serveur demande d'en choisir un nouveau</td></tr>
+      <tr><td>Que faut-il envoyer sur le serveur ?</td><td>Touche <strong>Entrée</strong> pour le choix 1 : les comptes et les réglages, sans les demandes de vos essais</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Le mot de passe du serveur, à la première connexion</h3>
+  <p><strong>Rien ne s'affiche pendant que vous le tapez : c'est normal.</strong> Pour coller un texte copié dans la fenêtre noire, faites un clic droit, puis appuyez sur Entrée. Le serveur demande dans l'ordre :</p>
+  <ol>
+    <li><code>password</code> : le mot de passe provisoire du lien d'OVHcloud ;</li>
+    <li><code>Current password</code> : le même, une seconde fois ;</li>
+    <li><code>New password</code>, puis <code>Retype new password</code> : un nouveau mot de passe, long, que vous choisissez ;</li>
+    <li>la connexion se ferme, puis <code>password</code> revient : tapez le <strong>nouveau</strong> mot de passe.</li>
+  </ol>
+  <p>Notez ce nouveau mot de passe en lieu sûr. Il ne sera plus demandé sur cet ordinateur, mais il servira en cas de besoin sur un autre.</p>
+
+  <h3>À la fin</h3>
+  <p>L'installation se fait ensuite toute seule. La fenêtre affiche alors l'adresse, et le navigateur s'ouvre dessus :</p>
+  <div class="screen"><i>L'application est en ligne à son adresse provisoire : https://203.0.113.10</i>
+
+  Le domaine conges.aeroclim.fr ne pointe encore nulle part.
+  À demander à la personne qui gère aeroclim.fr : ajouter un enregistrement
+      <b>type A, nom « conges », valeur 203.0.113.10</b>
+  sans toucher aux autres, en particulier les MX (e-mails de l'entreprise).</div>
+  <p>Connectez-vous avec votre identifiant et votre mot de passe habituels : l'application est déjà utilisable à cette adresse provisoire, en connexion sécurisée.</p>
+  <div class="note stop"><p><strong>À partir de là, n'utilisez plus l'application de votre ordinateur pour les vrais congés.</strong> Elle garde ses propres données, séparées de celles du serveur : elle ne sert plus qu'à faire des essais et à envoyer les mises à jour.</p></div>
+</section>
+
+<section class="step new-page">
+  <h2><b>3</b>Relier le nom de domaine</h2>
+  <p>Envoyez ce message à la personne qui gère aeroclim.fr, en remplaçant l'adresse IP par celle de votre serveur :</p>
+  <div class="copy">
+    <p>Bonjour,</p>
+    <p>Pour mettre en ligne l'application de congés de l'entreprise, pouvez-vous ajouter cet enregistrement dans la zone DNS du domaine aeroclim.fr ?</p>
+    <table><thead><tr><th>Type</th><th>Sous-domaine</th><th>Cible</th><th>TTL</th></tr></thead><tbody><tr><td>A</td><td>conges</td><td>[adresse IP du serveur]</td><td>par défaut</td></tr></tbody></table>
+    <p>Merci de ne modifier aucun autre enregistrement, en particulier les MX qui font fonctionner nos e-mails, et de ne pas ajouter d'enregistrement AAAA pour « conges ».</p>
+    <p>Merci !</p>
+  </div>
+  <p>Vous n'avez rien d'autre à faire. L'application vérifie toutes les cinq minutes si le domaine mène à elle. Dès que c'est le cas, elle passe à <strong>https://conges.aeroclim.fr</strong>, utilise cette adresse dans les e-mails et prévient les administrateurs. La prise en compte d'un enregistrement demande en général de quelques minutes à quelques heures.</p>
+  <p>Pour suivre où elle en est, ouvrez <strong>Paramètres</strong> dans l'application :</p>
+  <figure><img src="parametres.png" alt="Page Paramètres : liste de ce qui est prêt et de ce qui reste à faire"></figure>
+</section>
+
+<section class="step new-page">
+  <h2><b>4</b>Ouvrir l'accès aux salariés</h2>
+  <p>Attendez que l'adresse définitive soit en service : c'est elle que les salariés recevront.</p>
+  <ol>
+    <li><strong>Boîte d'envoi.</strong> Dans <strong>Paramètres</strong>, onglet <strong>E-mails</strong>, cliquez sur « Envoyer un e-mail de test » et vérifiez que vous le recevez.</li>
+    <li><strong>Adresses.</strong> Dans <strong>Salariés</strong>, complétez les adresses e-mail manquantes, directement dans le tableau.</li>
+    <li><strong>Invitations.</strong> Dans <strong>Salariés</strong>, cliquez sur « Inviter par e-mail ». Chacun reçoit son identifiant et un lien, valable 48 heures, pour créer son mot de passe. Passé ce délai, le salarié en demande un nouveau avec « Créer mon mot de passe », sur la page de connexion.</li>
+    <li><strong>Salariés sans adresse e-mail.</strong> Ouvrez leur fiche et cliquez sur « Mot de passe provisoire » : vous leur donnez vous-même l'identifiant et le mot de passe affichés.</li>
+  </ol>
+  <p>Sur un téléphone, l'application peut être ajoutée à l'écran d'accueil depuis le menu du navigateur : elle s'ouvre alors comme une application classique.</p>
+</section>
+
+<section>
+  <h2>Ensuite, au quotidien</h2>
+  <table class="plain">
+    <tbody>
+      <tr><td>Installer une nouvelle version</td><td>Fermez l'application de votre ordinateur, extrayez la nouvelle archive dans le même dossier en remplaçant les fichiers, puis relancez <strong>mettre-en-ligne-windows.bat</strong>. Les données du serveur sont conservées.</td></tr>
+      <tr><td>Garder une sauvegarde</td><td>Le serveur fait une copie par jour et la garde 30 jours. Une fois par mois, téléchargez-en une dans <strong>Paramètres</strong> (« Télécharger une copie ») et conservez-la ailleurs, comme un document confidentiel.</td></tr>
+      <tr><td>Quand un salarié part</td><td>Ouvrez sa fiche dans <strong>Salariés</strong> et indiquez sa date de sortie : son accès se ferme tout seul après cette date, et la paie du mois en tient compte.</td></tr>
+      <tr><td>Quand un salarié arrive</td><td><strong>Salariés</strong>, puis « Ajouter un salarié », avec sa date d'entrée et son adresse e-mail.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="new-page">
+  <h2>En cas de problème</h2>
+  <table class="plain">
+    <thead><tr><th>Ce qui se passe</th><th>Que faire</th></tr></thead>
+    <tbody>
+      <tr><td>« Le serveur ne répond pas »</td><td>Un serveur tout juste livré met quelques minutes à démarrer : patientez, puis appuyez sur Entrée. Vérifiez aussi l'adresse IP.</td></tr>
+      <tr><td>Le mot de passe du serveur est refusé</td><td>Collez-le avec un clic droit plutôt que de le taper. S'il est perdu et que l'application n'est <strong>pas encore installée</strong>, réinstallez le serveur depuis l'espace client OVHcloud : un nouveau mot de passe est envoyé.</td></tr>
+      <tr><td>L'installation s'arrête avant la fin</td><td>La raison est affichée. Relancez le fichier : il reprend sans rien perdre. Si l'erreur revient, faites une capture de la fenêtre et transmettez-la : elle contient la cause exacte.</td></tr>
+      <tr><td>conges.aeroclim.fr ne s'ouvre pas</td><td>L'adresse provisoire continue de fonctionner. Demandez si l'enregistrement a bien été ajouté, puis cliquez sur « Vérifier maintenant » dans Paramètres.</td></tr>
+      <tr><td>Les e-mails n'arrivent pas</td><td>Regardez dans les courriers indésirables, puis dans <strong>Paramètres</strong>, onglet <strong>E-mails</strong> : la cause s'affiche à côté du message.</td></tr>
+      <tr><td>Un salarié ne peut plus se connecter</td><td>« Mot de passe oublié ? » sur la page de connexion, ou « Mot de passe provisoire » dans sa fiche.</td></tr>
+      <tr><td>Plus personne n'accède à l'application</td><td>Redémarrez le serveur depuis l'espace client OVHcloud : l'application redémarre avec lui.</td></tr>
+    </tbody>
+  </table>
+  <div class="note stop"><p><strong>Une fois l'application en service, ne réinstallez jamais le serveur depuis l'espace client OVHcloud</strong> : cela efface les congés, la paie et les sauvegardes qui s'y trouvent. Redémarrer, en revanche, est sans risque.</p></div>
+</section>
+
+<section class="new-page">
+  <h2>Fiche technique, pour un informaticien</h2>
+  <p class="muted">Utile seulement si une autre personne installe ou entretient le serveur. Le détail est dans le fichier README.md de l'archive.</p>
+  <table class="plain tech">
+    <tbody>
+      <tr><td>Serveur</td><td>Ubuntu 24.04 ou 26.04. La plus petite offre VPS suffit. L'installation a été répétée sur des serveurs d'essai avec ces deux versions.</td></tr>
+      <tr><td>Installation manuelle</td><td><code>unzip aeroclim-conges.zip -d ~/aeroclim-envoi</code><br><code>sudo bash ~/aeroclim-envoi/serveur/installer.sh conges.aeroclim.fr</code><br>Le script peut être relancé : il met à jour le programme et conserve les données.</td></tr>
+      <tr><td>Architecture</td><td>Docker Compose, deux conteneurs : l'application (Node.js, base SQLite) et Caddy (HTTPS, certificats Let's Encrypt automatiques).</td></tr>
+      <tr><td>Réseau</td><td>Entrée : 22 (SSH), 80 et 443 en TCP, 443 en UDP. Sortie : 443, et 465 pour l'envoi des e-mails.</td></tr>
+      <tr><td>DNS</td><td>Un enregistrement A <code>conges</code> vers l'adresse IPv4 du serveur. Pas de AAAA. Si la zone contient des enregistrements CAA, ils doivent autoriser <code>letsencrypt.org</code>.</td></tr>
+      <tr><td>Emplacements</td><td>Application : <code>/opt/aeroclim-conges</code><br>Données et sauvegardes : <code>/opt/aeroclim-conges/data</code><br>Réglages du serveur : <code>/opt/aeroclim-conges/.env</code><br>Journal d'installation : <code>/var/log/aeroclim-conges-installation.log</code></td></tr>
+      <tr><td>Commandes utiles</td><td>Dans <code>/opt/aeroclim-conges</code> :<br><code>sudo docker compose ps</code> (état)<br><code>sudo docker compose logs --tail 100</code> (journaux)<br><code>sudo docker compose restart</code> (redémarrage)</td></tr>
+      <tr><td>Protection</td><td>fail2ban sur SSH, mises à jour de sécurité automatiques du système, conteneur de l'application sans privilèges et en lecture seule.</td></tr>
+      <tr><td>Données personnelles</td><td>La base contient les absences des salariés et les éléments de paie. Toute copie est à traiter comme un document confidentiel.</td></tr>
+    </tbody>
+  </table>
+</section>
+</body>
+</html>

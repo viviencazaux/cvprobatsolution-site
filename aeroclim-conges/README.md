@@ -26,9 +26,11 @@ Au tout premier démarrage, un compte est créé pour chaque personne de `salari
 
 ## Mettre en ligne sur un VPS OVH
 
+Le guide pas à pas, avec le message à envoyer à la personne qui gère le domaine, est dans `GUIDE-MISE-EN-LIGNE.pdf`.
+
 Il faut :
 
-- un **VPS** sous Ubuntu 24.04 (la plus petite offre suffit pour 40 personnes) ;
+- un **VPS** sous Ubuntu 24.04 ou 26.04 (la plus petite offre suffit pour 40 personnes) ;
 - le droit d'ajouter **un enregistrement DNS** au domaine, ou la personne qui le gère.
 
 ### Depuis Windows (conseillé)
@@ -118,6 +120,7 @@ src/lib/               calendrier français, mots de passe, textes
 public/                interface : css, js/pages (écrans), js/parts (éléments partagés), js/core
 outils/                préparation du poste et assistant de mise en ligne
 serveur/               installation du serveur et réglages de Caddy
+docs/                  source du guide de mise en ligne
 test/                  tests automatiques
 ```
 

@@ -18,6 +18,7 @@ const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : pat
 const MEMO_FILE = path.join(DATA_DIR, 'mise-en-ligne.json');
 const KEY_FILE = path.join(os.homedir(), '.ssh', 'aeroclim_conges');
 const UPLOAD_DIR = '~/aeroclim-envoi'; // dossier provisoire sur le serveur
+const UPLOAD_FILE = 'aeroclim-envoi.tar.gz';
 const SSH_PORT = process.env.SSH_PORT || '22';
 
 class Stop extends Error {}
@@ -115,7 +116,8 @@ async function askSettings() {
 }
 
 // ---------- SSH ----------
-const COMMON = ['-p', SSH_PORT, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=20', '-o', 'LogLevel=ERROR'];
+const PORT = ['-o', `Port=${SSH_PORT}`]; // même écriture pour ssh et scp
+const COMMON = [...PORT, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=20', '-o', 'LogLevel=ERROR'];
 const WITH_KEY = [...COMMON, '-i', KEY_FILE, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes'];
 const WITH_PASSWORD = [...COMMON, '-o', 'PubkeyAuthentication=no', '-o', 'PreferredAuthentications=keyboard-interactive,password'];
 
@@ -124,7 +126,7 @@ function checkSsh() {
   if (!r.error) return;
   throw new Stop(
     "Le client SSH de Windows n'est pas installé.\n" +
-      "Ouvrez Paramètres > Applications > Fonctionnalités facultatives, ajoutez « Client OpenSSH », puis relancez ce fichier."
+      "Dans le menu Démarrer, tapez « Fonctionnalités facultatives », ouvrez cette page, ajoutez « Client OpenSSH », puis relancez ce fichier."
   );
 }
 
@@ -203,7 +205,26 @@ function onServer(target, command, options = {}) {
     input: options.input,
     stdio: options.terminal ? 'inherit' : [options.input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     maxBuffer: 16 * 1024 * 1024,
+    timeout: options.timeout,
   });
+}
+
+/** Dépose l'application dans un dossier provisoire du serveur. */
+function upload(target, archive) {
+  const unpack = (source) => `umask 077; rm -rf ${UPLOAD_DIR} && mkdir ${UPLOAD_DIR} && tar -xzf ${source} -C ${UPLOAD_DIR}`;
+  if (onServer(target, unpack('-'), { input: archive, timeout: 120_000 }).status === 0) return;
+
+  // Certaines versions du client SSH de Windows gèrent mal l'envoi direct : on passe alors par un fichier
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aeroclim-'));
+  try {
+    const file = path.join(folder, 'envoi.tar.gz');
+    fs.writeFileSync(file, archive, { mode: 0o600 });
+    const copy = spawnSync('scp', ['-q', ...WITH_KEY, file, `${target}:${UPLOAD_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = copy.status === 0 ? onServer(target, `${unpack(UPLOAD_FILE)}; r=$?; rm -f ${UPLOAD_FILE}; exit $r`) : copy;
+    if (result.status !== 0) throw new Stop(`L'envoi a échoué. Relancez ce fichier pour réessayer.\n${result.stderr || ''}`);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 // ---------- Archive envoyée au serveur ----------
@@ -332,11 +353,13 @@ async function main() {
   } finally {
     if (copy) fs.rmSync(path.dirname(copy), { recursive: true, force: true });
   }
-  const upload = onServer(target, `umask 077; rm -rf ${UPLOAD_DIR} && mkdir ${UPLOAD_DIR} && tar -xzf - -C ${UPLOAD_DIR}`, { input: archive });
-  if (upload.status !== 0) throw new Stop(`L'envoi a échoué. Relancez ce fichier pour réessayer.\n${upload.stderr || ''}`);
+  upload(target, archive);
   say(`  Envoyé (${(archive.length / 1024 / 1024).toFixed(1)} Mo).`);
 
   heading('Installation sur le serveur');
+  if (onServer(target, 'sudo -n true').status !== 0) {
+    say(yellow('  Si « [sudo] password » s’affiche, tapez le mot de passe du serveur, puis Entrée. Là aussi, rien ne s’affiche pendant la saisie.'));
+  }
   const install = onServer(target, `sudo bash ${UPLOAD_DIR}/serveur/installer.sh ${domain} ${ip}`, { terminal: true });
   onServer(target, `rm -rf ${UPLOAD_DIR}`);
   if (install.status !== 0) {
