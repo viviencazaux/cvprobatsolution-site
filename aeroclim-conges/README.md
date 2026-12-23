@@ -20,13 +20,13 @@ Application web de gestion des congés de l'entreprise AEROCLIM.
 - Calcul automatique : congés payés en jours ouvrables (lundi → samedi, règle de la caisse du BTP), autres absences en jours ouvrés, hors jours fériés français
 - Suivi et annulation de ses demandes
 - Planning partagé de l'équipe (les collègues voient « Absent », sans le motif)
-- Choix des valideurs à chaque demande : valideur prioritaire (Elodie Cordonnier par défaut) et second valideur
-  (Marco Morera par défaut)
+- Choix des valideurs à chaque demande : valideur prioritaire (l'administrateur principal par défaut) et second valideur
+  (le second administrateur par défaut)
 - Notifications dans l'application **et par e-mail** à l'adresse enregistrée dans l'application : les deux valideurs
   reçoivent la demande, le salarié reçoit une confirmation d'envoi puis la décision ; l'autre valideur est prévenu
   quand la demande a été traitée
 
-**Pour les administrateurs** (Elodie Cordonnier, Marco Morera)
+**Pour les administrateurs** (l'administrateur principal, le second administrateur)
 - Validation ou refus des demandes (motif obligatoire en cas de refus), avec la liste des collègues déjà absents
 - Un administrateur ne peut pas valider sa propre demande : c'est l'autre administrateur qui le fait
 - Saisie directe d'une absence (ex. arrêt maladie), annulation d'une absence acceptée
@@ -99,7 +99,7 @@ Sous Windows, `creer-admin-windows.bat` crée un compte administrateur avec le m
 ```bash
 node src/cli.js create-admin Prenom NOM            # crée un administrateur (mot de passe demandé)
 node src/cli.js list                              # liste des comptes
-node src/cli.js reset-password elodie.cordonnier  # nouveau mot de passe provisoire
+node src/cli.js reset-password l'administrateur principal  # nouveau mot de passe provisoire
 ```
 
 ## Logo

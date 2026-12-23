@@ -1,117 +1,68 @@
 'use strict';
 
+// Création des comptes au premier démarrage, à partir de la liste des salariés.
+
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const bcrypt = require('bcryptjs');
+const passwords = require('./lib/passwords');
+const { transaction } = require('./db');
 
-// Liste des salariés transmise par le service clients AEROCLIM.
-const EMPLOYEES = [
-  ['ACHARD', 'Adrien'],
-  ['ARFEUX', 'Louis'],
-  ['BORGES', 'Tiago'],
-  ['CORDONNIER', 'Elodie', 'admin'],
-  ['DE ALMEIDA', 'Evane'],
-  ['DELISSE', 'Fabien'],
-  ['DESMAELE', 'Julien'],
-  ['DIAZ', 'Mathieu'],
-  ['DOUDOUX', 'Theo'],
-  ['ESTESO', 'Yann'],
-  ['FERNANDES', 'Christophe'],
-  ['FOREST', 'Brian'],
-  ['GARRIGOS', 'Enzo'],
-  ['GILLES', 'Laurent'],
-  ['GONCALVES', 'Alexandre'],
-  ['GUECHI', 'Kamel'],
-  ['GUTANU', 'Anatolie'],
-  ['HAMDAOUI', 'Reda'],
-  ['HAMOUMI', 'Yaniss'],
-  ['HOANG', 'Bah'],
-  ['HOFFMANN', 'Cyrielle'],
-  ['HUBERT', 'Franck'],
-  ['LEITES', 'Adrien'],
-  ['LEREDDE', 'Evan'],
-  ['LESTIENNE', 'Andre'],
-  ['LESTIENNE', 'Valentin'],
-  ['LORILLERE', 'Marc Olivier'],
-  ['MENCHEZ', 'Emilie'],
-  ['MONTAUT', 'Clement'],
-  ['MORERA', 'Marco', 'admin'],
-  ['NABAES', 'Jimmy'],
-  ['PILOT', 'Julia'],
-  ['PLANCHET', 'Julian'],
-  ['PREVOST', 'Francois'],
-  ['SALVADO', 'Bruno'],
-  ['SIMPER', 'Teddy'],
-  ['SOURIYAVONGSA', 'Sonesonphanh'],
-  ['SOURIYAVONGSA', 'Sonephet'],
-  ['TADDEI', 'Maud'],
-  ['ZECCHETTI', 'Mickael'],
-];
+const CREDENTIALS_FILE = 'identifiants-initiaux.csv';
 
-function slug(str) {
-  return str
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
+/**
+ * Crée un compte par salarié si la base est vide.
+ * Les mots de passe provisoires sont écrits dans data/identifiants-initiaux.csv, à supprimer une fois transmis.
+ */
+function seedIfEmpty(db, employees, dataDir, log = console.log) {
+  if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) return null;
+  if (!employees.length) {
+    log('Aucun salarié à créer (fichier salaries.csv absent). Créez un administrateur avec « creer-admin-windows.bat ».');
+    return null;
+  }
+  const insert = db.prepare(
+    `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password)
+     VALUES (?, ?, ?, ?, ?, ?, 1)`
+  );
+  const credentials = employees.map((e) => ({ ...e, password: passwords.generate() }));
+  transaction(db, () => {
+    for (const e of credentials) insert.run(e.username, e.first_name, e.last_name, e.email, e.role, passwords.hashGenerated(e.password));
+  });
 
-function makeUsername(firstName, lastName) {
-  return `${slug(firstName)}.${slug(lastName)}`;
-}
-
-function titleCase(str) {
-  return str
-    .toLowerCase()
-    .replace(/(^|[\s-])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
-}
-
-// Mot de passe provisoire lisible (sans caractères ambigus : 0/O, 1/l/I)
-function generatePassword() {
-  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  const bytes = crypto.randomBytes(8);
-  let out = '';
-  for (let i = 0; i < 8; i++) out += alphabet[bytes[i] % alphabet.length];
-  return `Aero-${out.slice(0, 4)}-${out.slice(4)}`;
+  if (dataDir) {
+    const lines = ['Nom;Prénom;Identifiant;Mot de passe provisoire;Rôle'];
+    for (const e of credentials) lines.push([e.last_name, e.first_name, e.username, e.password, e.role === 'admin' ? 'Administrateur' : 'Salarié'].join(';'));
+    const file = path.join(dataDir, CREDENTIALS_FILE);
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(file, '\ufeff' + lines.join('\r\n') + '\r\n', { mode: 0o600 });
+    log(`${credentials.length} comptes créés. Identifiants provisoires : ${file}`);
+  }
+  return credentials;
 }
 
 /**
- * Crée les comptes initiaux si la base est vide.
- * Les mots de passe provisoires sont écrits dans un fichier CSV dans le dossier data/.
+ * Valideurs proposés par défaut, tant qu'ils n'ont pas été choisis dans les Paramètres :
+ * ceux de la liste des salariés, sinon ceux déjà utilisés le plus souvent dans les demandes.
  */
-function seedIfEmpty(db, dataDir, log = console.log) {
-  const count = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  if (count > 0) return null;
-
-  const insert = db.prepare(
-    `INSERT INTO users (username, first_name, last_name, role, password_hash, must_change_password)
-     VALUES (?, ?, ?, ?, ?, 1)`
-  );
-  const lines = ['Nom;Prénom;Identifiant;Mot de passe provisoire;Rôle'];
-  db.exec('BEGIN');
-  try {
-    for (const [lastName, firstName, role = 'employee'] of EMPLOYEES) {
-      const username = makeUsername(firstName, lastName);
-      const password = generatePassword();
-      const first = titleCase(firstName);
-      insert.run(username, first, lastName, role, bcrypt.hashSync(password, 10));
-      lines.push(`${lastName};${first};${username};${password};${role === 'admin' ? 'Administrateur' : 'Salarié'}`);
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-
-  if (!dataDir) return lines;
-  const file = path.join(dataDir, 'identifiants-initiaux.csv');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(file, '﻿' + lines.join('\r\n') + '\r\n', { mode: 0o600 });
-  log(`[seed] ${EMPLOYEES.length} comptes créés. Identifiants provisoires : ${file}`);
-  return lines;
+function applyDefaultValidators(db, employees) {
+  const current = db.prepare("SELECT value FROM settings WHERE key = 'default_validator_id'").get();
+  if (current?.value) return;
+  const fromList = (rank) => {
+    const e = employees.find((x) => x.validatorRank === rank && x.role === 'admin');
+    return e ? db.prepare("SELECT id FROM users WHERE username = ? AND role = 'admin' AND active = 1").get(e.username)?.id : null;
+  };
+  const mostUsed = (column, exclude = 0) =>
+    db
+      .prepare(
+        `SELECT r.${column} AS id FROM leave_requests r JOIN users u ON u.id = r.${column}
+         WHERE u.role = 'admin' AND u.active = 1 AND u.id != ? GROUP BY r.${column} ORDER BY COUNT(*) DESC LIMIT 1`
+      )
+      .get(exclude)?.id;
+  const first = fromList(1) || mostUsed('validator_id');
+  if (!first) return;
+  const second = fromList(2) || mostUsed('backup_validator_id', first);
+  const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  set.run('default_validator_id', String(first));
+  set.run('default_backup_validator_id', String(second || ''));
 }
 
-module.exports = { EMPLOYEES, seedIfEmpty, makeUsername, generatePassword, titleCase, slug };
+module.exports = { seedIfEmpty, applyDefaultValidators, CREDENTIALS_FILE };

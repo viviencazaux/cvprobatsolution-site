@@ -1,0 +1,175 @@
+'use strict';
+
+// Demandes d'absence côté salarié, et planning partagé.
+
+const express = require('express');
+const cal = require('../lib/calendar');
+const leaveTypes = require('../leave-types');
+const { fail } = require('../lib/errors');
+const { describeRequest, describePeriod, frDays, typeLabel } = require('../lib/format');
+const { requireAuth, requireActivated } = require('../session');
+const { readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, teamAbsences, REQUEST_COLUMNS, REQUEST_JOINS } = require('../requests');
+
+const unitLabel = (unit) => (unit === 'ouvrables' ? 'ouvrables' : 'ouvrés');
+
+/** Détails d'une demande présentés dans les e-mails. */
+function mailRows(db, r) {
+  const unit = leaveTypes.unitFor(leaveTypes.leaveSettings(db), r.type);
+  return [
+    ["Type d'absence", typeLabel(r.type)],
+    ['Période', describePeriod(r).replace(/^./, (c) => c.toUpperCase())],
+    ['Durée', `${frDays(r.days)} (jours ${unitLabel(unit)})`],
+    ['Commentaire', r.comment],
+  ];
+}
+
+function requestRoutes(ctx) {
+  const { db, q, notify, audit, validatorsFor, requestValidators, fullName } = ctx;
+  const router = express.Router();
+  router.use(['/requests', '/validators', '/planning'], requireAuth, requireActivated);
+
+  router.get('/validators', (req, res) => {
+    const list = validatorsFor(req.user);
+    res.json({
+      validators: list.map((a) => ({ id: a.id, name: fullName(a) })),
+      defaultPrimary: list[0]?.id || null,
+      defaultBackup: list[1]?.id || null,
+    });
+  });
+
+  /** Valideur prioritaire et second valideur choisis dans les menus déroulants. */
+  function readValidators(user, body) {
+    const list = validatorsFor(user);
+    if (!list.length) fail(400, 'Aucun administrateur disponible pour valider la demande.');
+    const byId = (id) => list.find((a) => a.id === Number(id));
+    const primary = body?.validator_id ? byId(body.validator_id) : list[0];
+    if (!primary) fail(400, 'Valideur prioritaire invalide.');
+    let backup = null;
+    if (body?.backup_validator_id) {
+      backup = byId(body.backup_validator_id);
+      if (!backup) fail(400, 'Second valideur invalide.');
+    } else if (body?.backup_validator_id === undefined) {
+      backup = list.find((a) => a.id !== primary.id) || null;
+    }
+    if (backup?.id === primary.id) fail(400, 'Choisissez deux valideurs différents.');
+    return { primary, backup };
+  }
+
+  // Aperçu pendant la saisie : jours décomptés, remarques, collègues déjà absents
+  router.post('/requests/preview', (req, res) => {
+    const isAdmin = req.user.role === 'admin';
+    const target = isAdmin && req.body?.user_id ? q.userById.get(Number(req.body.user_id)) : req.user;
+    if (!target) fail(404, 'Salarié introuvable.');
+    const input = readRequest(db, req.body);
+    const overlap = req.body?.ignore_overlap ? null : findOverlap(db, target.id, input);
+    const colleagues = teamAbsences(db, input.start_date, input.end_date, { viewer: req.user }).filter((a) => a.user_id !== target.id);
+    res.json({
+      days: input.days,
+      unit: input.unit,
+      blocking: Boolean(overlap),
+      warnings: [...(overlap ? [overlapMessage(overlap)] : []), ...warningsFor(input)],
+      colleagues: colleagues.map(({ user_id, name, start_date, end_date }) => ({ user_id, name, start_date, end_date })),
+    });
+  });
+
+  router.get('/requests/mine', (req, res) => {
+    res.json(db.prepare(`SELECT ${REQUEST_COLUMNS} ${REQUEST_JOINS} WHERE r.user_id = ? ORDER BY r.start_date DESC, r.id DESC`).all(req.user.id));
+  });
+
+  router.post('/requests', (req, res) => {
+    const input = readRequest(db, req.body);
+    const overlap = findOverlap(db, req.user.id, input);
+    if (overlap) fail(409, overlapMessage(overlap));
+    const { primary, backup } = readValidators(req.user, req.body);
+    const created = insertRequest(db, req.user.id, input, { validatorId: primary.id, backupValidatorId: backup?.id, createdBy: req.user.id });
+    audit(req.user.id, 'request_created', { id: created.id, validator_id: primary.id, backup_validator_id: backup?.id || null });
+
+    const name = fullName(req.user);
+    const what = describeRequest(created);
+    const rows = mailRows(db, created);
+    const comment = created.comment ? ` Commentaire : « ${created.comment} »` : '';
+    notify(primary, {
+      message: `${name} demande : ${what}. À valider en priorité par vous.${comment}`,
+      link: '#/admin/demandes',
+      subject: `À valider : congés de ${name}`,
+      mail: {
+        title: `Demande de ${name} à valider`,
+        paragraphs: [`${name} vient de poser une demande. Vous êtes la personne choisie en priorité pour y répondre.`],
+        rows: [['Salarié', name], ...rows, ['Second valideur', backup ? fullName(backup) : '']],
+        buttonLabel: 'Répondre à la demande',
+      },
+    });
+    if (backup) {
+      notify(backup, {
+        message: `${name} demande : ${what}. ${fullName(primary)} répond en priorité, vous êtes second valideur.${comment}`,
+        link: '#/admin/demandes',
+        subject: `Pour information : congés de ${name} (second valideur)`,
+        mail: {
+          title: `Demande de ${name}`,
+          paragraphs: [`${name} vient de poser une demande. ${fullName(primary)} doit y répondre en priorité ; vous pouvez le faire en cas d'absence.`],
+          rows: [['Salarié', name], ...rows, ['Valideur prioritaire', fullName(primary)]],
+          buttonLabel: 'Voir la demande',
+        },
+      });
+    }
+    notify(req.user, {
+      message: `Votre demande a bien été envoyée : ${what}. Valideur prioritaire : ${fullName(primary)}${backup ? `, second valideur : ${fullName(backup)}` : ''}.`,
+      link: '#/mes-demandes',
+      subject: 'Votre demande de congés est envoyée',
+      mail: {
+        title: 'Votre demande est envoyée',
+        paragraphs: ['Votre demande a bien été transmise. Vous recevrez un e-mail dès qu’elle sera traitée.'],
+        rows: [...rows, ['Valideur prioritaire', fullName(primary)], ['Second valideur', backup ? fullName(backup) : '']],
+        buttonLabel: 'Suivre ma demande',
+      },
+    });
+    res.status(201).json({ request: created, warnings: warningsFor(input) });
+  });
+
+  router.post('/requests/:id/cancel', (req, res) => {
+    const r = q.requestById.get(Number(req.params.id));
+    if (!r || r.user_id !== req.user.id) fail(404, 'Demande introuvable.');
+    if (!['pending', 'approved'].includes(r.status)) fail(400, 'Cette demande ne peut plus être annulée.');
+    if (r.status === 'approved' && r.start_date <= cal.todayStr()) fail(400, "Cette absence a déjà commencé : contactez l'administration pour l'annuler.");
+    db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(r.id);
+    audit(req.user.id, 'request_cancelled', { id: r.id });
+    const name = fullName(req.user);
+    const rows = mailRows(db, r);
+    for (const v of requestValidators(r)) {
+      notify(v, {
+        message: `${name} a annulé sa demande : ${describeRequest(r)}.`,
+        link: '#/admin/demandes',
+        subject: `Annulation : congés de ${name}`,
+        mail: { title: `${name} annule sa demande`, paragraphs: ["Il n'y a rien à faire de votre côté."], rows: [['Salarié', name], ...rows], buttonLabel: 'Voir les demandes' },
+      });
+    }
+    notify(req.user, {
+      message: `Vous avez annulé votre demande : ${describeRequest(r)}.`,
+      link: '#/mes-demandes',
+      subject: 'Votre demande de congés est annulée',
+      mail: { title: 'Votre demande est annulée', paragraphs: ["L'annulation est enregistrée et les valideurs sont prévenus."], rows, buttonLabel: 'Voir mes demandes' },
+    });
+    res.json({ ok: true });
+  });
+
+  // ---------- Planning partagé ----------
+  router.get('/planning', (req, res) => {
+    const from = String(req.query.from || '');
+    const to = String(req.query.to || '');
+    if (!cal.parseDate(from) || !cal.parseDate(to) || to < from || cal.parseDate(to) - cal.parseDate(from) > 400 * 86400000) fail(400, 'Période invalide.');
+    const holidays = [];
+    for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+      for (const [date, label] of Object.entries(cal.frenchHolidays(y))) if (date >= from && date <= to) holidays.push({ date, label });
+    }
+    res.json({
+      today: cal.todayStr(),
+      events: teamAbsences(db, from, to, { viewer: req.user, includePending: true }),
+      users: db.prepare('SELECT id, first_name, last_name FROM users WHERE active = 1 AND on_planning = 1 ORDER BY last_name, first_name').all(),
+      holidays: holidays.sort((a, b) => a.date.localeCompare(b.date)),
+    });
+  });
+
+  return router;
+}
+
+module.exports = { requestRoutes, mailRows };

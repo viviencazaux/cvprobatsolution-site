@@ -2,20 +2,25 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AEROCLIM Congés</title>
+  <meta name="description" content="Gestion des congés de l'entreprise AEROCLIM">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#111111">
-  <title>AEROCLIM – Gestion des congés</title>
+  <meta name="theme-color" content="#CD2B29">
+  <meta name="apple-mobile-web-app-title" content="Congés">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/img/favicon.png" type="image/png">
-  <link rel="apple-touch-icon" href="/img/favicon.png">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/composants.css">
+  <link rel="stylesheet" href="/css/pages.css">
 </head>
 <body>
-  <div id="app" class="loading">
-    <div class="spinner" aria-label="Chargement"></div>
-  </div>
-  <div id="toasts" aria-live="polite"></div>
-  <dialog id="modal"></dialog>
-  <script src="/app.js"></script>
+  <a class="skip" href="#main">Aller au contenu</a>
+  <div id="app"><div class="boot" role="status"><span class="spinner"></span><span class="sr">Chargement</span></div></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">Cette application a besoin de JavaScript : activez-le dans votre navigateur.</p></noscript>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

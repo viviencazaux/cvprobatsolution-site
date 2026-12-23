@@ -1,49 +1,80 @@
 'use strict';
 
-const path = require('node:path');
+// Démarrage de l'application AEROCLIM Congés.
+
+const { execFile } = require('node:child_process');
+const { loadConfig } = require('./src/config');
 const { openDatabase } = require('./src/db');
 const { createApp } = require('./src/app');
-const { createMailer } = require('./src/mailer');
-const { seedIfEmpty } = require('./src/seed');
+const { createMailer } = require('./src/mail/mailer');
+const { createMailQueue } = require('./src/mail/queue');
+const { loadEmployees } = require('./src/employees-file');
+const { seedIfEmpty, applyDefaultValidators } = require('./src/seed');
+const { dailyBackup } = require('./src/backup');
 
-// Charge la configuration du fichier .env s'il existe (SMTP, URL de l'application…)
-// (sous Windows, le fichier est parfois enregistré par erreur sous le nom « .env.txt » : on l'accepte aussi)
-for (const name of ['.env', '.env.txt']) {
-  const file = path.join(__dirname, name);
-  if (require('node:fs').existsSync(file)) {
-    process.loadEnvFile(file);
-    break;
+const config = loadConfig();
+const db = openDatabase(config.dbFile);
+
+try {
+  const employees = loadEmployees(config.dataDir);
+  seedIfEmpty(db, employees, config.dataDir);
+  applyDefaultValidators(db, employees);
+} catch (err) {
+  console.error(`Liste des salariés non lue : ${err.message}`);
+}
+
+const mailer = createMailer({ db });
+const queue = createMailQueue({ db, mailer, log: console.log });
+const app = createApp({ db, mailer, queue, config });
+
+function backupNow() {
+  try {
+    dailyBackup(db, config.dataDir, console.log);
+  } catch (err) {
+    console.error(`Sauvegarde impossible : ${err.message}`);
   }
 }
 
-const PORT = Number(process.env.PORT || 3000);
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
-const DB_FILE = path.join(DATA_DIR, 'conges.db');
-
-const db = openDatabase(DB_FILE);
-seedIfEmpty(db, DATA_DIR);
-
-const mailer = createMailer({ db });
-const app = createApp({
-  db,
-  mailer,
-  secureCookies: String(process.env.COOKIE_SECURE || 'false') === 'true',
-  appUrl: (process.env.APP_URL || '').replace(/\/$/, ''),
+const server = app.listen(config.port, (err) => {
+  if (err) return onListenError(err);
+  const url = `http://localhost:${config.port}`;
+  console.log(`AEROCLIM Congés ${config.version} démarré sur ${url}`);
+  console.log(`Base de données : ${config.dbFile}`);
+  console.log(`E-mails : ${mailer.enabled ? `envoyés par ${mailer.publicSettings().user || mailer.publicSettings().host}` : "désactivés, à configurer dans l'application (onglet Paramètres)"}`);
+  queue.start();
+  backupNow();
+  setInterval(backupNow, 60 * 60 * 1000).unref();
+  // Lanceur Windows : le navigateur s'ouvre une fois l'application prête, pas avant
+  if (config.openBrowser && process.platform === 'win32') execFile('cmd', ['/c', 'start', '', url], () => {});
 });
 
-const server = app.listen(PORT, () => {
-  console.log(`AEROCLIM Congés démarré sur http://localhost:${PORT}`);
-  console.log(`Base de données : ${DB_FILE}`);
-  console.log(
-    `E-mails : ${mailer.enabled ? `activés (${mailer.publicSettings().host})` : "désactivés – à configurer dans l'application : onglet Paramètres"}`
-  );
-});
+function onListenError(err) {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\nL'application est déjà ouverte dans une autre fenêtre (port ${config.port} occupé).`);
+    console.error("Fermez l'autre fenêtre noire, puis relancez ce fichier.\n");
+  } else {
+    console.error(err);
+  }
+  process.exit(1);
+}
+server.on('error', onListenError);
 
+let stopping = false;
 function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  queue.stop();
+  mailer.close();
   server.close(() => {
     db.close();
     process.exit(0);
   });
+  server.closeIdleConnections();
+  // Les navigateurs gardent des connexions ouvertes : on n'attend pas au-delà de quelques secondes
+  setTimeout(() => {
+    db.close();
+    process.exit(0);
+  }, 4000).unref();
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const SCHEMA = `
@@ -45,17 +46,6 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_leave_user ON leave_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_leave_dates ON leave_requests(start_date, end_date);
-
-CREATE TABLE IF NOT EXISTS balance_adjustments (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  counter TEXT NOT NULL CHECK (counter IN ('cp', 'rtt')),
-  period INTEGER NOT NULL,
-  days REAL NOT NULL,
-  reason TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
 
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,6 +108,25 @@ CREATE TABLE IF NOT EXISTS audit_log (
   details TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- File d'envoi et journal des e-mails (le contenu est effacé dès que l'e-mail est parti)
+CREATE TABLE IF NOT EXISTS emails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  to_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sent', 'failed', 'skipped')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  body_text TEXT,
+  body_html TEXT,
+  next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_emails_queue ON emails(status, next_attempt_at);
 `;
 
 function openDatabase(file) {
@@ -129,12 +138,40 @@ function openDatabase(file) {
   return db;
 }
 
-// Mises à jour du schéma pour les bases déjà créées (aucune donnée n'est perdue).
+// Mises à jour du schéma pour les bases déjà créées par une version précédente. Aucune donnée n'est perdue :
+// on ajoute seulement ce qui manque, puis on note la version atteinte (PRAGMA user_version).
+const SCHEMA_VERSION = 2;
+
 function migrate(db) {
   const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-  const leaveCols = columns('leave_requests');
-  if (!leaveCols.includes('validator_id')) db.exec('ALTER TABLE leave_requests ADD COLUMN validator_id INTEGER REFERENCES users(id)');
-  if (!leaveCols.includes('backup_validator_id')) db.exec('ALTER TABLE leave_requests ADD COLUMN backup_validator_id INTEGER REFERENCES users(id)');
+  const addColumn = (table, name, definition) => {
+    if (!columns(table).includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  };
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+
+  addColumn('leave_requests', 'validator_id', 'INTEGER REFERENCES users(id)');
+  addColumn('leave_requests', 'backup_validator_id', 'INTEGER REFERENCES users(id)');
+  addColumn('leave_requests', 'created_by', 'INTEGER REFERENCES users(id)');
+  addColumn('leave_requests', 'batch_id', 'TEXT');
+  addColumn('users', 'on_planning', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('users', 'last_login_at', 'TEXT');
+  addColumn('sessions', 'ttl', 'INTEGER NOT NULL DEFAULT 43200000');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_leave_batch ON leave_requests(batch_id)');
+
+  if (version < 2) {
+    transaction(db, () => {
+      // Les jetons de session étaient enregistrés en clair : on ne garde plus que leur empreinte.
+      const update = db.prepare('UPDATE sessions SET token = ? WHERE token = ?');
+      for (const { token } of db.prepare('SELECT token FROM sessions').all()) {
+        update.run(crypto.createHash('sha256').update(token).digest('hex'), token);
+      }
+      // Date de dernière connexion, reprise du journal d'activité
+      db.exec(`UPDATE users SET last_login_at = (
+        SELECT MAX(created_at) FROM audit_log a WHERE a.user_id = users.id AND a.action IN ('login', 'account_activated', 'password_reset_by_link')
+      ) WHERE last_login_at IS NULL`);
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    });
+  }
 }
 
 function transaction(db, fn) {
@@ -149,4 +186,4 @@ function transaction(db, fn) {
   }
 }
 
-module.exports = { openDatabase, transaction };
+module.exports = { openDatabase, transaction, SCHEMA_VERSION };

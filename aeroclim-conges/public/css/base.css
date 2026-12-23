@@ -1,0 +1,146 @@
+/* ==========================================================================
+   AEROCLIM Congés – socle : couleurs, police, textes, formulaires
+   Les couleurs sont celles du logo : rouge, jaune, noir, bleu du nœud papillon.
+   ========================================================================== */
+
+@font-face {
+  font-family: Archivo;
+  src: url('/fonts/archivo-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Archivo;
+  src: url('/fonts/archivo-latin-ext.woff2') format('woff2');
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --rouge: #cd2b29;
+  --rouge-fonce: #a92120;
+  --rouge-pale: #fbeceb;
+  --jaune: #fbed4e;
+  --jaune-vif: #f2dd1e;
+  --jaune-pale: #fefadb;
+  --noir: #1e1d1b;
+  --noir-2: #33312d;
+  --bleu: #236190;
+  --bleu-pale: #e8f1f7;
+  --vert: #1b7a43;
+  --vert-pale: #e5f4ea;
+
+  --givre: #f1f5f7;
+  --givre-2: #e4ecf0;
+  --ligne: #d5dfe5;
+  --ligne-2: #9fb0ba;
+  --encre: #1e1d1b;
+  --encre-2: #55606a;
+
+  --r-s: 6px;
+  --r: 10px;
+  --r-l: 16px;
+  --ombre: 0 12px 40px rgb(30 29 27 / 22%);
+  --neige-givre: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='800'%20height='40'%20viewBox='0%200%20800%2040'%3E%3Cpath%20fill='%23F1F5F7'%20d='M0%200H800V11Q792%2010%20785%2011C779.3%2012.5%20780.8%2026%20770%2026S760.7%2012.5%20755%2011Q742%207%20729%2011C722.5%2012.5%20724.2%2019%20712%2019S701.5%2012.5%20695%2011Q688%2010%20681%2011C676.1%2012.5%20677.4%2036%20668%2036S659.9%2012.5%20655%2011Q653%2010%20651%2011C643.4%2012.5%20645.4%2023%20631%2023S618.6%2012.5%20611%2011Q594%207%20578%2011C571.9%2012.5%20573.5%2017%20562%2017S552.1%2012.5%20546%2011Q544%2010%20542%2011C536.7%2012.5%20538.1%2028%20528%2028S519.3%2012.5%20514%2011Q498%207%20481%2011C473.8%2012.5%20475.7%2020%20462%2020S450.2%2012.5%20443%2011Q440%2010%20438%2011C431.5%2012.5%20433.2%2034%20421%2034S410.5%2012.5%20404%2011Q386%207%20369%2011C364.1%2012.5%20365.4%2017%20356%2017S347.9%2012.5%20343%2011Q340%2010%20338%2011C330.4%2012.5%20332.4%2027%20318%2027S305.6%2012.5%20298%2011Q280%207%20262%2011C255.9%2012.5%20257.5%2018%20246%2018S236.1%2012.5%20230%2011Q223%2010%20216%2011C211.1%2012.5%20212.4%2038%20203%2038S194.9%2012.5%20190%2011Q190%2010%20190%2011C182.8%2012.5%20184.7%2024%20171%2024S159.2%2012.5%20152%2011Q138%207%20125%2011C120.1%2012.5%20121.4%2016%20112%2016S103.9%2012.5%2099%2011Q94%2010%2089%2011C82.5%2012.5%2084.2%2031%2072%2031S61.5%2012.5%2055%2011Q52%2010%2049%2011C43.3%2012.5%2044.8%2019%2034%2019S24.7%2012.5%2019%2011Q10%207%200%2011Z'/%3E%3C/svg%3E");
+  --neige-sol: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201600%20300'%20preserveAspectRatio='none'%3E%3Cpath%20fill='%23DDE7EC'%20d='M0%20120C190%2040%20360%2034%20560%2088s420%2074%20640%2010%20300-40%20400-6v208H0z'/%3E%3Cpath%20fill='%23F1F5F7'%20d='M0%20176c150-52%20300-60%20470-26s330%2058%20560%2014%20380-62%20570-20v156H0z'/%3E%3C/svg%3E");
+
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 80px; }
+body {
+  margin: 0;
+  background: var(--givre);
+  color: var(--encre);
+  font: 400 15px/1.5 Archivo, 'Segoe UI', Arial, sans-serif;
+  font-synthesis: none;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote, fieldset { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+fieldset { border: 0; min-width: 0; }
+img { max-width: 100%; height: auto; }
+h1, h2, h3 { line-height: 1.15; text-wrap: balance; }
+h1 { font-size: 34px; font-weight: 800; font-stretch: 80%; letter-spacing: -.005em; }
+h2 { font-size: 20px; font-weight: 750; font-stretch: 88%; }
+h3 { font-size: 15.5px; font-weight: 700; }
+p { text-wrap: pretty; }
+small { font-size: 13px; }
+strong { font-weight: 650; }
+a { color: var(--bleu); text-underline-offset: 3px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--bleu); outline-offset: 2px; border-radius: var(--r-s); }
+main:focus { outline: none; }
+::selection { background: var(--jaune); color: var(--noir); }
+
+.muted { color: var(--encre-2); }
+.small { font-size: 13.5px; }
+.strong { font-weight: 650; }
+.bad { color: var(--rouge-fonce); }
+.nowrap { white-space: nowrap; }
+.block-sm { display: block; margin-top: 3px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: fixed; top: -60px; left: 12px; z-index: 100; background: var(--noir); color: #fff; padding: 10px 16px; border-radius: var(--r); }
+.skip:focus { top: 12px; }
+.noscript { padding: 40px; text-align: center; }
+.print-only { display: none; }
+.ico { width: 20px; height: 20px; flex: none; }
+
+.stack { display: grid; gap: 16px; }
+.stack-lg { display: grid; gap: 24px; align-content: start; }
+.inset { margin-top: 14px; }
+
+/* ---------- Formulaires ---------- */
+label, legend, .legend { font-weight: 600; font-size: 14px; }
+legend { padding: 0; }
+label small, .legend small { font-weight: 400; color: var(--encre-2); }
+.field { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.field-help { font-size: 13.5px; color: var(--encre-2); }
+.field-error { font-size: 13.5px; font-weight: 600; color: var(--rouge-fonce); }
+input:not([type=checkbox], [type=radio]), select, textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--ligne-2);
+  border-radius: var(--r-s);
+  background: #fff;
+}
+textarea { min-height: 88px; resize: vertical; line-height: 1.45; }
+select {
+  appearance: none;
+  padding-right: 36px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%2355606a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover { border-color: var(--encre-2); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--bleu); outline-offset: 0; border-color: var(--bleu); }
+input::placeholder, textarea::placeholder { color: #7c8993; }
+input:disabled, select:disabled { background: var(--givre); color: var(--encre-2); border-color: var(--ligne); }
+.is-invalid, .is-invalid:hover { border-color: var(--rouge) !important; background: var(--rouge-pale) !important; }
+input[type=checkbox], input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--rouge); flex: none; }
+.check { display: flex; align-items: flex-start; gap: 10px; font-weight: 450; cursor: pointer; line-height: 1.35; }
+.checks { display: grid; gap: 12px; }
+.inline { display: flex; align-items: center; gap: 8px; font-weight: 450; white-space: nowrap; }
+.inline select { width: auto; }
+.input-wrap { position: relative; display: grid; }
+.input-wrap > .btn-icon { position: absolute; right: 2px; top: 2px; }
+.input-wrap > input { padding-right: 48px; }
+.input-search > .ico { position: absolute; left: 12px; top: 12px; color: var(--encre-2); pointer-events: none; }
+.input-search > input { padding-left: 40px; padding-right: 12px; }
+input[type=search]::-webkit-search-cancel-button { cursor: pointer; }
+details > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+details > summary::marker { color: var(--encre-2); }
+
+@media (max-width: 960px) {
+  /* 16 px au moins : en dessous, l'iPhone agrandit la page quand on touche un champ */
+  input:not([type=checkbox], [type=radio]), select, textarea { font-size: 16px; min-height: 48px; }
+  h1 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

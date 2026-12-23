@@ -1,0 +1,50 @@
+// Petits éléments réutilisés : pastilles de type et de statut, compteurs.
+
+import { html } from '../core/dom.js';
+import { icon } from '../core/icons.js';
+import { num, plural, unitName, capitalize } from '../core/format.js';
+import { state, types, typeOf } from '../core/state.js';
+
+export const STATUS = {
+  pending: { label: 'En attente', icon: 'clock' },
+  approved: { label: 'Acceptée', icon: 'ok' },
+  refused: { label: 'Refusée', icon: 'refused' },
+  cancelled: { label: 'Annulée', icon: 'cancelled' },
+};
+export const statusTag = (s) => html`<span class="tag tag-${s}">${icon(STATUS[s].icon)}${STATUS[s].label}</span>`;
+export const typeTag = (code) => html`<span class="kind" style="--c:${typeOf(code).color}">${typeOf(code).label}</span>`;
+
+/** « 10 jours ouvrables » : l'unité dépend du type d'absence et des réglages. */
+export const daysOf = (r) => html`<span class="nowrap"><strong>${num(r.days)}</strong> ${plural(r.days, 'jour')} ${unitName(typeOf(r.type).unit, r.days)}</span>`;
+
+/** Compteurs de l'année : uniquement les jours posés (les droits sont gérés par la caisse CIBTP). */
+export function counters(data, yearSelect) {
+  const { byType, year } = data;
+  const cp = byType.cp;
+  const unit = state.session.leaveSettings.cpDayMode;
+  const others = types().filter((t) => t.code !== 'cp' && byType[t.code] && byType[t.code].taken + byType[t.code].upcoming + byType[t.code].pending > 0);
+  return html`<section class="card counters" aria-labelledby="counters-title">
+    <header class="card-head"><h2 id="counters-title">Mon année</h2>${yearSelect}</header>
+    <div class="counter-main"><b>${num(cp.taken)}</b><p><strong>${plural(cp.taken, 'jour')} de congés payés ${plural(cp.taken, 'pris')}</strong><br><small>comptés en jours ${unit === 'ouvrables' ? 'ouvrables, du lundi au samedi' : 'ouvrés, du lundi au vendredi'}</small></p></div>
+    <dl class="counter-rows">
+      <div><dt>À venir, acceptés</dt><dd>${num(cp.upcoming)}</dd></div>
+      <div><dt>En attente de réponse</dt><dd>${num(cp.pending)}</dd></div>
+    </dl>
+    ${others.length
+      ? html`<h3>Autres absences</h3><dl class="counter-rows">${others.map((t) => {
+          const c = byType[t.code];
+          return html`<div><dt><span class="kind" style="--c:${t.color}">${t.label}</span></dt><dd>${num(c.taken + c.upcoming)}${c.pending > 0 && html` <small>+ ${num(c.pending)} en attente</small>`}</dd></div>`;
+        })}</dl>`
+      : html`<p class="muted small">Aucune autre absence en ${year}.</p>`}
+    <p class="card-foot">Vos droits à congés sont calculés et payés par la caisse des congés du BTP (CIBTP) : votre solde est sur son site. Ici, on compte les jours posés.</p>
+  </section>`;
+}
+
+/** Écran vide, avec le pingouin. */
+export const emptyState = (title, text, action = '') => html`<div class="empty"><img src="/img/pingouin.webp" width="232" height="344" alt=""><div><h3>${title}</h3>${text && html`<p>${text}</p>`}${action}</div></div>`;
+
+export const people = (list, max = 6) => {
+  const names = [...new Set(list.map((p) => p.name))];
+  return names.length > max ? `${names.slice(0, max).join(', ')} et ${names.length - max} autres` : names.join(', ');
+};
+export { capitalize };

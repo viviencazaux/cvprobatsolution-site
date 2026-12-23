@@ -20,10 +20,12 @@ function addDays(date, n) {
   return d;
 }
 
-function todayStr() {
-  const now = new Date();
-  const local = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-  return formatDate(local);
+// « Aujourd'hui » à l'heure de Paris, quel que soit le fuseau horaire du serveur (un VPS est en général en UTC).
+const parisDate = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+function todayStr(now = new Date()) {
+  const parts = Object.fromEntries(parisDate.formatToParts(now).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 // Dimanche de Pâques (algorithme de Meeus / Jones / Butcher)
@@ -81,7 +83,8 @@ function isWorkingDay(date, { saturday = false } = {}) {
 }
 
 /**
- * Nombre de jours ouvrés décomptés pour une absence.
+ * Nombre de jours décomptés pour une absence : ouvrés (lundi → vendredi), ou ouvrables (lundi → samedi)
+ * avec { saturday: true }. Les jours fériés ne comptent jamais.
  * startPeriod : 'full' (journée entière) | 'pm' (début l'après-midi)
  * endPeriod   : 'full' (journée entière) | 'am' (fin le midi)
  */
@@ -102,16 +105,6 @@ function countWorkingDays(startStr, endStr, startPeriod = 'full', endPeriod = 'f
   return total;
 }
 
-/**
- * Période de référence des congés payés : du 1er juin N au 31 mai N+1.
- * Renvoie l'année N de début de la période contenant la date.
- */
-function cpPeriodStartYear(dateStr) {
-  const y = Number(dateStr.slice(0, 4));
-  const m = Number(dateStr.slice(5, 7));
-  return m >= 6 ? y : y - 1;
-}
-
 module.exports = {
   parseDate,
   formatDate,
@@ -122,5 +115,4 @@ module.exports = {
   isHoliday,
   isWorkingDay,
   countWorkingDays,
-  cpPeriodStartYear,
 };

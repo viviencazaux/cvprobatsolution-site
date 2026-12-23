@@ -1,0 +1,16 @@
+{
+  "name": "AEROCLIM Congés",
+  "short_name": "Congés",
+  "description": "Poser ses congés et suivre ses demandes",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#CD2B29",
+  "theme_color": "#CD2B29",
+  "icons": [
+    { "src": "/img/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/img/icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/img/icone-masque-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
