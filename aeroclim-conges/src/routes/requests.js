@@ -4,7 +4,9 @@
 
 const express = require('express');
 const cal = require('../lib/calendar');
+const payroll = require('../payroll');
 const leaveTypes = require('../leave-types');
+const { createLimiter } = require('../lib/rate-limit');
 const { fail } = require('../lib/errors');
 const { describeRequest, describePeriod, frDays, typeLabel } = require('../lib/format');
 const { requireAuth, requireActivated } = require('../session');
@@ -23,9 +25,89 @@ function mailRows(db, r) {
   ];
 }
 
+/** Prévient les deux valideurs et le salarié qu'une demande vient d'être posée. */
+function announceRequest(ctx, user, request, primary, backup) {
+  const { db, notify, fullName } = ctx;
+  const name = fullName(user);
+  const what = describeRequest(request);
+  const rows = mailRows(db, request);
+  const comment = request.comment ? ` Commentaire : « ${request.comment} »` : '';
+  notify(primary, {
+    message: `${name} demande : ${what}. À valider en priorité par vous.${comment}`,
+    link: '#/admin/demandes',
+    subject: `À valider : congés de ${name}`,
+    mail: {
+      title: `Demande de ${name} à valider`,
+      paragraphs: [`${name} vient de poser une demande. Vous êtes la personne choisie en priorité pour y répondre.`],
+      rows: [['Salarié', name], ...rows, ['Second valideur', backup ? fullName(backup) : '']],
+      buttonLabel: 'Répondre à la demande',
+    },
+  });
+  if (backup) {
+    notify(backup, {
+      message: `${name} demande : ${what}. ${fullName(primary)} répond en priorité, vous êtes second valideur.${comment}`,
+      link: '#/admin/demandes',
+      subject: `Pour information : congés de ${name} (second valideur)`,
+      mail: {
+        title: `Demande de ${name}`,
+        paragraphs: [`${name} vient de poser une demande. ${fullName(primary)} doit y répondre en priorité ; vous pouvez le faire en cas d'absence.`],
+        rows: [['Salarié', name], ...rows, ['Valideur prioritaire', fullName(primary)]],
+        buttonLabel: 'Voir la demande',
+      },
+    });
+  }
+  notify(user, {
+    message: `Votre demande a bien été envoyée : ${what}. Valideur prioritaire : ${fullName(primary)}${backup ? `, second valideur : ${fullName(backup)}` : ''}.`,
+    link: '#/mes-demandes',
+    subject: 'Votre demande de congés est envoyée',
+    mail: {
+      title: 'Votre demande est envoyée',
+      paragraphs: ['Votre demande a bien été transmise. Vous recevrez un e-mail dès qu’elle sera traitée.'],
+      rows: [...rows, ['Valideur prioritaire', fullName(primary)], ['Second valideur', backup ? fullName(backup) : '']],
+      buttonLabel: 'Suivre ma demande',
+    },
+  });
+}
+
+/** Une absence acceptée et déjà commencée ne s'annule plus soi-même : l'administration doit le faire. */
+const canCancelOwn = (r) => r.status === 'pending' || (r.status === 'approved' && r.start_date > cal.todayStr());
+
+/** Annulation d'une demande par la personne elle-même : les valideurs sont prévenus. */
+function cancelOwnRequest(ctx, user, r) {
+  const { db, notify, audit, requestValidators, fullName } = ctx;
+  db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(r.id);
+  audit(user.id, 'request_cancelled', { id: r.id });
+  const name = fullName(user);
+  const rows = mailRows(db, r);
+  // Une absence déjà comptée dans une paie clôturée demande une correction
+  const months = r.status === 'approved' ? payroll.closedMonths(db, r.start_date, r.end_date) : [];
+  const toFix = months.length ? `La paie de ${months.join(' et ')} est déjà clôturée : rouvrez le mois pour tenir compte de cette annulation.` : '';
+  for (const v of requestValidators(r)) {
+    notify(v, {
+      message: `${name} a annulé sa demande : ${describeRequest(r)}.${toFix && ` ${toFix}`}`,
+      link: toFix ? '#/admin/paie' : '#/admin/demandes',
+      subject: `Annulation : congés de ${name}`,
+      mail: {
+        title: `${name} annule sa demande`,
+        paragraphs: [toFix || "Il n'y a rien à faire de votre côté."],
+        rows: [['Salarié', name], ...rows],
+        buttonLabel: toFix ? 'Ouvrir la saisie de paie' : 'Voir les demandes',
+      },
+    });
+  }
+  notify(user, {
+    message: `Vous avez annulé votre demande : ${describeRequest(r)}.`,
+    link: '#/mes-demandes',
+    subject: 'Votre demande de congés est annulée',
+    mail: { title: 'Votre demande est annulée', paragraphs: ["L'annulation est enregistrée et les valideurs sont prévenus."], rows, buttonLabel: 'Voir mes demandes' },
+  });
+}
+
 function requestRoutes(ctx) {
-  const { db, q, notify, audit, validatorsFor, requestValidators, fullName } = ctx;
+  const { db, q, audit, validatorsFor, fullName } = ctx;
   const router = express.Router();
+  // Chaque demande envoie trois e-mails : au-delà de ce nombre, ce n'est plus un usage normal
+  const perPerson = createLimiter({ max: 30, windowMs: 60 * 60_000, message: "Vous avez envoyé beaucoup de demandes en peu de temps. Réessayez dans une heure, ou voyez avec l'administration." });
   router.use(['/requests', '/validators', '/planning'], requireAuth, requireActivated);
 
   router.get('/validators', (req, res) => {
@@ -81,48 +163,10 @@ function requestRoutes(ctx) {
     const overlap = findOverlap(db, req.user.id, input);
     if (overlap) fail(409, overlapMessage(overlap));
     const { primary, backup } = readValidators(req.user, req.body);
+    perPerson.take(req.user.id);
     const created = insertRequest(db, req.user.id, input, { validatorId: primary.id, backupValidatorId: backup?.id, createdBy: req.user.id });
     audit(req.user.id, 'request_created', { id: created.id, validator_id: primary.id, backup_validator_id: backup?.id || null });
-
-    const name = fullName(req.user);
-    const what = describeRequest(created);
-    const rows = mailRows(db, created);
-    const comment = created.comment ? ` Commentaire : « ${created.comment} »` : '';
-    notify(primary, {
-      message: `${name} demande : ${what}. À valider en priorité par vous.${comment}`,
-      link: '#/admin/demandes',
-      subject: `À valider : congés de ${name}`,
-      mail: {
-        title: `Demande de ${name} à valider`,
-        paragraphs: [`${name} vient de poser une demande. Vous êtes la personne choisie en priorité pour y répondre.`],
-        rows: [['Salarié', name], ...rows, ['Second valideur', backup ? fullName(backup) : '']],
-        buttonLabel: 'Répondre à la demande',
-      },
-    });
-    if (backup) {
-      notify(backup, {
-        message: `${name} demande : ${what}. ${fullName(primary)} répond en priorité, vous êtes second valideur.${comment}`,
-        link: '#/admin/demandes',
-        subject: `Pour information : congés de ${name} (second valideur)`,
-        mail: {
-          title: `Demande de ${name}`,
-          paragraphs: [`${name} vient de poser une demande. ${fullName(primary)} doit y répondre en priorité ; vous pouvez le faire en cas d'absence.`],
-          rows: [['Salarié', name], ...rows, ['Valideur prioritaire', fullName(primary)]],
-          buttonLabel: 'Voir la demande',
-        },
-      });
-    }
-    notify(req.user, {
-      message: `Votre demande a bien été envoyée : ${what}. Valideur prioritaire : ${fullName(primary)}${backup ? `, second valideur : ${fullName(backup)}` : ''}.`,
-      link: '#/mes-demandes',
-      subject: 'Votre demande de congés est envoyée',
-      mail: {
-        title: 'Votre demande est envoyée',
-        paragraphs: ['Votre demande a bien été transmise. Vous recevrez un e-mail dès qu’elle sera traitée.'],
-        rows: [...rows, ['Valideur prioritaire', fullName(primary)], ['Second valideur', backup ? fullName(backup) : '']],
-        buttonLabel: 'Suivre ma demande',
-      },
-    });
+    announceRequest(ctx, req.user, created, primary, backup);
     res.status(201).json({ request: created, warnings: warningsFor(input) });
   });
 
@@ -130,25 +174,8 @@ function requestRoutes(ctx) {
     const r = q.requestById.get(Number(req.params.id));
     if (!r || r.user_id !== req.user.id) fail(404, 'Demande introuvable.');
     if (!['pending', 'approved'].includes(r.status)) fail(400, 'Cette demande ne peut plus être annulée.');
-    if (r.status === 'approved' && r.start_date <= cal.todayStr()) fail(400, "Cette absence a déjà commencé : contactez l'administration pour l'annuler.");
-    db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(r.id);
-    audit(req.user.id, 'request_cancelled', { id: r.id });
-    const name = fullName(req.user);
-    const rows = mailRows(db, r);
-    for (const v of requestValidators(r)) {
-      notify(v, {
-        message: `${name} a annulé sa demande : ${describeRequest(r)}.`,
-        link: '#/admin/demandes',
-        subject: `Annulation : congés de ${name}`,
-        mail: { title: `${name} annule sa demande`, paragraphs: ["Il n'y a rien à faire de votre côté."], rows: [['Salarié', name], ...rows], buttonLabel: 'Voir les demandes' },
-      });
-    }
-    notify(req.user, {
-      message: `Vous avez annulé votre demande : ${describeRequest(r)}.`,
-      link: '#/mes-demandes',
-      subject: 'Votre demande de congés est annulée',
-      mail: { title: 'Votre demande est annulée', paragraphs: ["L'annulation est enregistrée et les valideurs sont prévenus."], rows, buttonLabel: 'Voir mes demandes' },
-    });
+    if (!canCancelOwn(r)) fail(400, "Cette absence a déjà commencé : contactez l'administration pour l'annuler.");
+    cancelOwnRequest(ctx, req.user, r);
     res.json({ ok: true });
   });
 
@@ -172,4 +199,4 @@ function requestRoutes(ctx) {
   return router;
 }
 
-module.exports = { requestRoutes, mailRows };
+module.exports = { requestRoutes, mailRows, announceRequest, cancelOwnRequest, canCancelOwn };

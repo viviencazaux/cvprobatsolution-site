@@ -28,6 +28,9 @@ function todayStr(now = new Date()) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+/** Jour, à l'heure de Paris, d'une date enregistrée par la base (« 2027-03-01 23:30:00 », en temps universel). */
+const parisDay = (stamp) => todayStr(new Date(`${stamp.replace(' ', 'T')}Z`));
+
 // Dimanche de Pâques (algorithme de Meeus / Jones / Butcher)
 function easterSunday(year) {
   const a = year % 19;
@@ -110,6 +113,7 @@ module.exports = {
   formatDate,
   addDays,
   todayStr,
+  parisDay,
   easterSunday,
   frenchHolidays,
   isHoliday,

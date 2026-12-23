@@ -3,8 +3,10 @@
 import { $, html, mount, formValues } from '../core/dom.js';
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { fold } from '../core/format.js';
 import { state, me } from '../core/state.js';
 import { alertBox, busy, passwordField, toast } from '../core/ui.js';
+import { movedNote } from '../parts/bits.js';
 
 const RULES = 'Au moins 8 caractères, avec une lettre et un chiffre.';
 
@@ -28,13 +30,19 @@ const showError = (err) => {
   mount(box, alertBox('error', html`<p>${err.message}</p>`));
 };
 
+/** Nom, prénom, nom de l'entreprise ou leurs combinaisons : le serveur les refuse, autant le dire pendant la saisie. */
+function isGuessable(password) {
+  const letters = (s) => fold(s).replace(/[^a-z]/g, '');
+  const names = [me()?.first_name, me()?.last_name].filter(Boolean).map(letters);
+  const company = 'aeroclim';
+  return [company, ...names, names.join(''), [...names].reverse().join(''), ...names.flatMap((n) => [n + company, company + n])].includes(letters(password));
+}
+
 /** Indication de solidité pendant la saisie d'un nouveau mot de passe. */
 function strengthOf(password) {
   if (!password) return null;
   if (password.length < 8 || !/\p{L}/u.test(password) || !/\d/.test(password)) return { level: 0, text: RULES };
-  const letters = password.toLowerCase().replace(/[^a-zà-ÿ]/g, '');
-  const names = [me()?.first_name, me()?.last_name, 'aeroclim'].filter(Boolean).map((s) => s.toLowerCase().replace(/[^a-zà-ÿ]/g, ''));
-  if (names.includes(letters)) return { level: 1, text: 'Accepté, mais facile à deviner : évitez votre nom ou celui de l’entreprise.' };
+  if (isGuessable(password)) return { level: 0, text: 'Trop facile à deviner : évitez votre nom et celui de l’entreprise.' };
   const variety = [/[a-zà-ÿ]/, /[A-ZÀ-Ý]/, /\d/, /[^\p{L}\d]/u].filter((r) => r.test(password)).length;
   return password.length >= 12 || (password.length >= 10 && variety >= 3) ? { level: 3, text: 'Solide.' } : { level: 2, text: 'Correct. Quelques caractères de plus le rendraient solide.' };
 }
@@ -60,6 +68,7 @@ export function renderLogin(onDone, message = '') {
   layout(
     'Espace congés',
     html`<div id="auth-message" aria-live="polite">${message && alertBox('info', html`<p>${message}</p>`)}</div>
+      ${movedNote()}
       <form id="login" class="stack">
         <div class="field"><label for="username">Identifiant ou adresse e-mail</label>
           <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="prenom.nom" required></div>

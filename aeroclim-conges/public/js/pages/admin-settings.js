@@ -3,7 +3,7 @@
 import { $, $$, html, mount } from '../core/dom.js';
 import { api, download, refreshSession } from '../core/api.js';
 import { icon } from '../core/icons.js';
-import { ago, count, dateShort, dateTime, plural } from '../core/format.js';
+import { ago, count, dateOfStamp, dateShort, dateTime, daysBetween, plural, today } from '../core/format.js';
 import { me } from '../core/state.js';
 import { alertBox, askConfirm, busy, toast } from '../core/ui.js';
 
@@ -36,29 +36,62 @@ export async function render(root, { query }) {
 const say = (box, kind, text) => mount(box, alertBox(kind, html`<p>${text}</p>`));
 
 // ---------- Vue d'ensemble ----------
+const isOnline = (s) => /^https:/.test(s.appUrl);
+/** Une ligne de l'état : `ok` vrai (en ordre), faux (à faire) ou null (pour information). */
+const item = (ok, heading, text, action = '') => html`<li class="state-${ok === true ? 'ok' : ok === null ? 'info' : 'todo'}">${icon(ok === true ? 'ok' : ok === null ? 'info' : 'warning')}<div><h3>${heading}</h3><p>${text}</p></div>${action && html`<div class="state-action">${action}</div>`}</li>`;
+
+/** Sur le serveur, l'adresse est fixée à l'installation ; sur un poste, elle se saisit ici. */
+function addressItem({ appUrl, address }) {
+  const heading = "Adresse de l'application";
+  if (address.waiting) {
+    const [host, ip] = [address.final, address.provisional].map((url) => new URL(url).hostname);
+    return item(null, heading, html`Provisoire pour le moment : <strong>${address.provisional}</strong><br>Elle deviendra <strong>${address.final}</strong> toute seule, dès que la personne qui gère le nom de domaine aura ajouté cet enregistrement : type <strong>A</strong>, sous-domaine <strong>${host.split('.').slice(0, -2).join('.') || host}</strong>, cible <strong>${ip}</strong>.`, html`<button type="button" class="btn btn-ghost btn-sm" id="check-url">${icon('refresh')}Vérifier maintenant</button>`);
+  }
+  if (address.fixed) return item(true, heading, html`Les e-mails renvoient vers <strong>${appUrl}</strong>.`);
+  return item(isOnline({ appUrl }), heading, appUrl ? html`Les e-mails renvoient vers <strong>${appUrl}</strong>${!isOnline({ appUrl }) && ', une adresse qui ne fonctionne que sur ce poste ou dans vos locaux'}.` : "Pas encore indiquée. Les liens des e-mails en ont besoin dès que l'application est en ligne.", html`<button type="button" class="btn btn-ghost btn-sm" id="edit-url">${appUrl ? 'Modifier' : 'Indiquer'}</button>`);
+}
+
+/** Les copies du jour restent sur le serveur : il en faut une ailleurs de temps en temps. */
+function backupItem(s) {
+  const { count: copies, last, lastDownload } = s.backups;
+  const downloadedOn = lastDownload && lastDownload.slice(0, 10);
+  const late = isOnline(s) && (!downloadedOn || daysBetween(downloadedOn, today()) > 35);
+  const text = !copies
+    ? 'Aucune sauvegarde pour le moment.'
+    : html`Une copie par jour, gardée 30 jours${isOnline(s) && ' sur le serveur'}. La dernière date du ${dateShort(last)}.${late ? html`<br><strong>Téléchargez-en une chaque mois</strong> et gardez-la ailleurs : c'est elle qui servirait si le serveur tombait en panne.${downloadedOn && ` Dernier téléchargement : ${dateOfStamp(lastDownload)}.`}` : downloadedOn && ` Dernier téléchargement : ${dateOfStamp(lastDownload)}.`}`;
+  return item(copies > 0 && !late, 'Sauvegardes', text, html`<button type="button" class="btn btn-ghost btn-sm" id="backup">${icon('download')}Télécharger une copie</button>`);
+}
+
 async function overview(el) {
   const s = await api.get('/admin/status');
-  const online = /^https:/.test(s.appUrl);
-  const item = (ok, heading, text, action = '') => html`<li class="state-${ok === true ? 'ok' : ok === null ? 'info' : 'todo'}">${icon(ok === true ? 'ok' : ok === null ? 'info' : 'warning')}<div><h3>${heading}</h3><p>${text}</p></div>${action && html`<div class="state-action">${action}</div>`}</li>`;
   const problem = s.mail.failed + (s.mail.lastError ? s.mail.queued : 0);
   mount(
     el,
     html`<section class="card"><h2>L'application est-elle prête ?</h2><ul class="states">
         ${item(s.mail.enabled && !problem, "Boîte d'envoi", !s.mail.enabled ? 'Aucun e-mail ne part pour le moment.' : problem ? `${count(problem, 'message')} en échec. ${s.mail.lastError || ''}` : s.mail.lastSentAt ? `Dernier message parti ${ago(s.mail.lastSentAt)}.` : 'Réglée. Faites un envoi de test pour vérifier.', html`<a class="btn btn-ghost btn-sm" href="#/admin/parametres?section=emails">Régler</a>`)}
-        ${item(online, "Adresse de l'application", s.appUrl ? html`Les e-mails renvoient vers <strong>${s.appUrl}</strong>${!online && ', une adresse qui ne fonctionne que sur ce poste ou dans vos locaux'}.` : "Pas encore indiquée. Les liens des e-mails en ont besoin dès que l'application est en ligne.", html`<button type="button" class="btn btn-ghost btn-sm" id="edit-url">${s.appUrl ? 'Modifier' : 'Indiquer'}</button>`)}
+        ${addressItem(s)}
         ${item(s.users.withEmail === s.users.active, 'Adresses des salariés', `${s.users.withEmail} sur ${s.users.active} ont une adresse e-mail.`, s.users.withEmail < s.users.active && html`<a class="btn btn-ghost btn-sm" href="#/admin/salaries?filtre=sans-email">Compléter</a>`)}
         ${item(s.users.connected === s.users.active ? true : null, 'Premières connexions', `${s.users.connected} sur ${s.users.active} ${plural(s.users.connected, 'a', 'ont')} choisi ${plural(s.users.connected, 'son', 'leur')} mot de passe.`, s.users.connected < s.users.active && html`<a class="btn btn-ghost btn-sm" href="#/admin/salaries?filtre=jamais-connectes">Inviter</a>`)}
         ${s.credentialsFile && item(false, 'Fichier des mots de passe provisoires', "« identifiants-initiaux.csv » est encore dans le dossier de l'application. Supprimez-le une fois les accès transmis.", html`<button type="button" class="btn btn-ghost btn-sm" id="drop-file">Supprimer</button>`)}
-        ${item(s.backups.count > 0, 'Sauvegardes', s.backups.last ? `Une copie par jour, gardée 30 jours. La dernière date du ${dateShort(s.backups.last)}.` : 'Aucune sauvegarde pour le moment.', html`<button type="button" class="btn btn-ghost btn-sm" id="backup">${icon('download')}Télécharger une copie</button>`)}
+        ${backupItem(s)}
       </ul>
-      <form id="url-form" class="stack inset" hidden><div id="url-message"></div><div class="field"><label for="app-url">Adresse de l'application</label><input id="app-url" name="appUrl" type="url" value="${s.appUrl}" placeholder="https://conges.aeroclim.fr"><p class="field-help">Celle que les salariés tapent dans leur navigateur. Laissez vide tant que l'application n'est pas en ligne.</p></div><div><button type="submit" class="btn btn-primary">Enregistrer l'adresse</button></div></form>
+      ${!s.address.fixed && html`<form id="url-form" class="stack inset" hidden><div id="url-message"></div><div class="field"><label for="app-url">Adresse de l'application</label><input id="app-url" name="appUrl" type="url" value="${s.appUrl}" placeholder="https://conges.aeroclim.fr"><p class="field-help">Celle que les salariés tapent dans leur navigateur. Laissez vide tant que l'application n'est pas en ligne.</p></div><div><button type="submit" class="btn btn-primary">Enregistrer l'adresse</button></div></form>`}
       <p class="card-foot">Version ${s.version}${s.https && ' · connexion sécurisée (HTTPS)'}</p></section>`
   );
-  $('#edit-url', el).addEventListener('click', () => {
+  $('#check-url', el)?.addEventListener('click', (e) =>
+    busy(e.currentTarget, async () => {
+      const { ready, address } = await api.post('/admin/address/check');
+      if (ready) toast(`L'application est maintenant à l'adresse ${address.final}.`);
+      else toast(`${address.final} ne répond pas encore. La prise en compte peut demander quelques heures après l'ajout de l'enregistrement.`, 'info');
+      if (ready) await refreshSession();
+      await overview(el);
+    })
+  );
+  $('#edit-url', el)?.addEventListener('click', () => {
     $('#url-form', el).hidden = false;
     $('#app-url', el).focus();
   });
-  $('#url-form', el).addEventListener('submit', (e) => {
+  $('#url-form', el)?.addEventListener('submit', (e) => {
     e.preventDefault();
     busy($('button', e.target), async () => {
       await api.put('/admin/settings', { appUrl: $('#app-url', el).value });
@@ -69,6 +102,7 @@ async function overview(el) {
   $('#backup', el).addEventListener('click', () => {
     download('/admin/backup');
     toast('Gardez ce fichier en lieu sûr : il contient les données de tous les salariés.', 'info');
+    setTimeout(() => el.isConnected && overview(el).catch(() => {}), 1500);
   });
   $('#drop-file', el)?.addEventListener('click', async () => {
     const ok = await askConfirm({ title: 'Supprimer le fichier des mots de passe provisoires ?', body: html`<p>Les comptes ne changent pas. Vous pourrez toujours créer un nouveau mot de passe provisoire depuis la fiche d'un salarié.</p>`, confirmLabel: 'Supprimer le fichier', danger: true });
@@ -110,6 +144,14 @@ async function emails(el) {
 
   const form = $('#mail-form', el);
   const select = $('#m-preset', el);
+  // Le mot de passe enregistré ne vaut que pour la boîte et le serveur en place : tout changement le redemande
+  const askPassword = () => {
+    const gmail = isGmail(form.user.value) ? PRESETS.gmail : null;
+    const now = [gmail?.host || form.host.value.trim(), String(gmail?.port || form.port.value), gmail?.secure ?? $('#m-secure', el).checked, form.user.value.trim()];
+    const same = s.hasPassword && String(now) === String([s.host, String(s.port), s.secure, s.user]);
+    form.password.required = !same;
+    form.password.placeholder = same ? 'Inchangé si vous laissez vide' : s.hasPassword ? 'À saisir pour cette nouvelle boîte' : '';
+  };
   const applyPreset = () => {
     const x = PRESETS[select.value];
     $('#m-help', el).textContent = x.help;
@@ -117,6 +159,7 @@ async function emails(el) {
     form.host.value = x.host;
     form.port.value = x.port;
     $('#m-secure', el).checked = x.secure;
+    askPassword();
   };
   select.addEventListener('change', applyPreset);
   // Une adresse Gmail ne peut partir que par Gmail
@@ -126,6 +169,7 @@ async function emails(el) {
       applyPreset();
     }
   });
+  form.addEventListener('input', askPassword);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     busy($('button[type=submit]', form), async () => {

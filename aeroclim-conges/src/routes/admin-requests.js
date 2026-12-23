@@ -8,11 +8,12 @@ const cal = require('../lib/calendar');
 const payroll = require('../payroll');
 const leaveTypes = require('../leave-types');
 const { fail } = require('../lib/errors');
+const { readText } = require('../lib/text');
 const { transaction } = require('../db');
 const { describeRequest, frDate, frDays, typeLabel, STATUS_LABELS } = require('../lib/format');
 const { readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, listPending, REQUEST_COLUMNS, REQUEST_JOINS } = require('../requests');
 const { buildSheet, sendWorkbook } = require('../excel/style');
-const { mailRows } = require('./requests');
+const { mailRows, announceRequest, cancelOwnRequest, canCancelOwn } = require('./requests');
 
 const DECISIONS = {
   approved: { subject: 'Vos congés sont acceptés', title: 'Votre demande est acceptée' },
@@ -21,7 +22,7 @@ const DECISIONS = {
 };
 
 function adminRequestRoutes(ctx) {
-  const { db, q, notify, audit, requestValidators, fullName } = ctx;
+  const { db, q, notify, audit, validatorsFor, requestValidators, fullName } = ctx;
   const router = express.Router();
 
   router.get('/requests/pending', (req, res) => res.json(listPending(ctx, req.user)));
@@ -69,7 +70,7 @@ function adminRequestRoutes(ctx) {
         start: frDate(r.start_date) + (r.start_period === 'pm' ? ' après-midi' : ''),
         end: frDate(r.end_date) + (r.end_period === 'am' ? ' matin' : ''),
         status: STATUS_LABELS[r.status].replace(/^./, (c) => c.toUpperCase()),
-        created: frDate(r.created_at.slice(0, 10)),
+        created: frDate(cal.parisDay(r.created_at)),
       })),
     });
     audit(req.user.id, 'requests_exported', { year });
@@ -85,7 +86,7 @@ function adminRequestRoutes(ctx) {
     const r = q.requestById.get(Number(req.params.id));
     if (!r) fail(404, 'Demande introuvable.');
     const decision = String(req.body?.decision || '');
-    const comment = String(req.body?.comment || '').trim().slice(0, 500);
+    const comment = readText(req.body?.comment, 500);
     if (!DECISIONS[decision]) fail(400, 'Décision invalide.');
     if (r.user_id === req.user.id) fail(403, 'Vous ne pouvez pas traiter votre propre demande : un autre administrateur doit la valider.');
     if (decision === 'cancelled' && r.status !== 'approved') fail(400, 'Seule une absence acceptée peut être annulée.');
@@ -131,29 +132,37 @@ function adminRequestRoutes(ctx) {
   /**
    * Saisie directe d'une absence par un administrateur (arrêt maladie, fermeture de l'entreprise…) : acceptée d'office.
    * Une ou plusieurs personnes ; celles qui ont déjà une demande sur la période sont laissées de côté et signalées.
+   * Personne ne valide sa propre absence : si l'administrateur fait partie du groupe, la sienne part en validation.
    */
   router.post('/requests', (req, res) => {
     const ids = [...new Set((Array.isArray(req.body?.user_ids) ? req.body.user_ids : [req.body?.user_id]).map(Number))].filter(Boolean);
     if (!ids.length) fail(400, 'Choisissez au moins une personne.');
     if (ids.length > 500) fail(400, 'Trop de personnes sélectionnées.');
-    if (ids.length === 1 && ids[0] === req.user.id) fail(403, 'Pour vous-même, passez par « Nouvelle demande » : un autre administrateur doit la valider.');
     const input = readRequest(db, req.body);
     const people = ids.map((id) => q.userById.get(id)).filter((u) => u?.active);
     if (!people.length) fail(404, 'Salarié introuvable.');
+    if (people.length === 1 && people[0].id === req.user.id) fail(403, 'Pour vous-même, passez par « Nouvelle demande » : un autre administrateur doit la valider.');
     const batchId = people.length > 1 ? crypto.randomUUID() : null;
+    const [primary, backup] = validatorsFor(req.user);
     const created = [];
     const skipped = [];
+    let own = null;
     transaction(db, () => {
       for (const person of people) {
         const overlap = findOverlap(db, person.id, input);
         if (overlap) skipped.push({ user_id: person.id, name: fullName(person), reason: overlapMessage(overlap) });
-        else created.push({ person, request: insertRequest(db, person.id, input, { status: 'approved', decidedBy: req.user.id, createdBy: req.user.id, batchId }) });
+        else if (person.id !== req.user.id) created.push({ person, request: insertRequest(db, person.id, input, { status: 'approved', decidedBy: req.user.id, createdBy: req.user.id, batchId }) });
+        else if (primary) own = insertRequest(db, person.id, input, { validatorId: primary.id, backupValidatorId: backup?.id, createdBy: person.id, batchId });
+        else skipped.push({ user_id: person.id, name: fullName(person), reason: 'Votre propre absence doit être validée par un autre administrateur, et il n’y en a pas.' });
       }
     });
-    if (!created.length && skipped.length === 1) fail(409, skipped[0].reason);
-    audit(req.user.id, 'request_created_by_admin', { ids: created.map((c) => c.request.id), batch: batchId });
+    if (!created.length && !own && skipped.length === 1) fail(409, skipped[0].reason);
+    if (created.length) audit(req.user.id, 'request_created_by_admin', { ids: created.map((c) => c.request.id), batch: batchId });
+    if (own) {
+      audit(req.user.id, 'request_created', { id: own.id, validator_id: primary.id, backup_validator_id: backup?.id || null });
+      announceRequest(ctx, req.user, own, primary, backup);
+    }
     for (const { person, request } of created) {
-      if (person.id === req.user.id) continue;
       notify(person, {
         message: `Une absence a été enregistrée pour vous par ${fullName(req.user)} : ${describeRequest(request)}.`,
         link: '#/mes-demandes',
@@ -163,6 +172,7 @@ function adminRequestRoutes(ctx) {
     }
     res.status(201).json({
       created: created.map((c) => ({ ...c.request, name: fullName(c.person) })),
+      own: own ? { ...own, validator: fullName(primary) } : null,
       skipped,
       batchId,
       warnings: warningsFor(input),
@@ -172,14 +182,20 @@ function adminRequestRoutes(ctx) {
 
   // Annule en une fois une absence enregistrée pour plusieurs personnes
   router.post('/batches/:id/cancel', (req, res) => {
-    const rows = db.prepare("SELECT * FROM leave_requests WHERE batch_id = ? AND status = 'approved'").all(String(req.params.id));
+    const rows = db.prepare("SELECT * FROM leave_requests WHERE batch_id = ? AND status IN ('approved', 'pending')").all(String(req.params.id));
     if (!rows.length) fail(404, 'Aucune absence à annuler.');
+    // Pour soi-même, la règle habituelle s'applique : une absence acceptée et commencée ne s'annule pas seul
+    const own = rows.find((r) => r.user_id === req.user.id);
+    const others = rows.filter((r) => r !== own);
+    const keepOwn = Boolean(own) && !canCancelOwn(own);
+    if (keepOwn && !others.length) fail(400, 'Votre absence a déjà commencé : un autre administrateur doit l’annuler.');
     transaction(db, () => {
-      db.prepare("UPDATE leave_requests SET status = 'cancelled', decided_by = ?, decided_at = datetime('now') WHERE batch_id = ? AND status = 'approved'").run(req.user.id, String(req.params.id));
+      const cancel = db.prepare("UPDATE leave_requests SET status = 'cancelled', decided_by = ?, decided_at = datetime('now') WHERE id = ?");
+      for (const r of others) cancel.run(req.user.id, r.id);
+      if (own && !keepOwn) cancelOwnRequest(ctx, req.user, own);
     });
-    audit(req.user.id, 'batch_cancelled', { batch: req.params.id, count: rows.length });
-    for (const r of rows) {
-      if (r.user_id === req.user.id) continue;
+    if (others.length) audit(req.user.id, 'batch_cancelled', { batch: req.params.id, count: others.length });
+    for (const r of others) {
       notify(q.userById.get(r.user_id), {
         message: `L'absence enregistrée pour vous est annulée par ${fullName(req.user)} : ${describeRequest(r)}.`,
         link: '#/mes-demandes',
@@ -187,7 +203,13 @@ function adminRequestRoutes(ctx) {
         mail: { title: DECISIONS.cancelled.title, paragraphs: [`${fullName(req.user)} a annulé cette absence.`], rows: mailRows(db, r), buttonLabel: 'Voir mes demandes' },
       });
     }
-    res.json({ cancelled: rows.length, days: frDays(rows[0].days), warning: closedWarning(rows[0]) });
+    const approved = rows.find((r) => r.status === 'approved' && !(keepOwn && r === own));
+    res.json({
+      cancelled: rows.length - (keepOwn ? 1 : 0),
+      days: frDays(rows[0].days),
+      warning: approved ? closedWarning(approved) : null,
+      ownKept: keepOwn,
+    });
   });
 
   return router;

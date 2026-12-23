@@ -5,7 +5,7 @@
   "description": "Application web de gestion des congés AEROCLIM",
   "main": "server.js",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node --no-warnings=ExperimentalWarning server.js",
@@ -18,5 +18,11 @@
     "express": "^5.3.0",
     "helmet": "^8.3.0",
     "nodemailer": "^10.6.1"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    }
   }
 }

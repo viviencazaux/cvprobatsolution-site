@@ -5,6 +5,7 @@
 const cal = require('./lib/calendar');
 const leaveTypes = require('./leave-types');
 const { fail } = require('./lib/errors');
+const { readText } = require('./lib/text');
 const { describeRequest } = require('./lib/format');
 
 /** Vérifie une demande reçue du navigateur et calcule le nombre de jours. */
@@ -14,7 +15,7 @@ function readRequest(db, body) {
   const end_date = String(body?.end_date || start_date);
   const start_period = body?.start_period === 'pm' ? 'pm' : 'full';
   const end_period = body?.end_period === 'am' ? 'am' : 'full';
-  const comment = String(body?.comment || '').trim().slice(0, 500);
+  const comment = readText(body?.comment, 500);
   const settings = leaveTypes.leaveSettings(db);
   if (!leaveTypes.LEAVE_TYPE_MAP[type]) fail(400, "Type d'absence invalide.");
   if (!settings.enabledTypes.includes(type)) fail(400, "Ce type d'absence n'est pas utilisé dans l'entreprise.");

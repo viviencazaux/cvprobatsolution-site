@@ -3,6 +3,7 @@
 // Outils communs aux tests : application de test avec des salariés fictifs, client HTTP, serveur d'e-mails factice.
 
 const net = require('node:net');
+const bcrypt = require('bcryptjs');
 const { openDatabase } = require('../src/db');
 const { createApp } = require('../src/app');
 const { createMailQueue } = require('../src/mail/queue');
@@ -20,6 +21,7 @@ FAURE;paul;;;
 DE SOUZA;Ana Maria;;;
 `;
 const PASSWORD = 'Nouveau123';
+const PASSWORD_HASH = bcrypt.hashSync(PASSWORD, 4); // calcul léger : les tests ouvrent beaucoup de comptes
 
 /** Boîte d'envoi factice : garde les messages en mémoire, ou échoue sur demande. */
 function fakeMailer({ enabled = true } = {}) {
@@ -48,7 +50,7 @@ function createTestDb() {
 async function startApp({ mailer = fakeMailer(), config = {}, retryDelays } = {}) {
   const { db, credentials } = createTestDb();
   const queue = createMailQueue({ db, mailer, ...(retryDelays ? { retryDelays } : {}) });
-  const app = createApp({ db, mailer, queue, config });
+  const app = createApp({ db, mailer, queue, config: { refusalMs: 0, ...config }, log: () => {} });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -56,12 +58,12 @@ async function startApp({ mailer = fakeMailer(), config = {}, retryDelays } = {}
   const id = (username) => db.prepare('SELECT id FROM users WHERE username = ?').get(username).id;
   const setEmail = (username, email) => db.prepare('UPDATE users SET email = ? WHERE username = ?').run(email, username);
   return {
-    db, base, mailer, queue, credentials, id, setEmail,
+    db, base, mailer, queue, credentials, id, setEmail, ctx: app.locals.ctx,
     /** Client connecté, mot de passe provisoire déjà remplacé. */
     async as(username) {
+      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE username = ?').run(PASSWORD_HASH, username);
       const c = client(base);
-      expectStatus(await c.post('/login', { username, password: credentials[username] }), 200);
-      expectStatus(await c.post('/me/password', { current: credentials[username], password: PASSWORD }), 200);
+      expectStatus(await c.post('/login', { username, password: PASSWORD }), 200);
       return c;
     },
     client: () => client(base),
@@ -78,13 +80,17 @@ function expectStatus(r, status) {
   return r;
 }
 
-/** Petit client HTTP qui garde le cookie de session, comme un navigateur. */
-function client(base) {
+/** Texte de la dernière notification reçue par une personne. */
+const lastNotification = (app, username) =>
+  app.db.prepare('SELECT message FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(app.id(username))?.message || '';
+
+/** Petit client HTTP qui garde le cookie de session, comme un navigateur. `fixed` : en-têtes ajoutés à chaque requête. */
+function client(base, fixed = {}) {
   let cookie = '';
   async function call(method, path, body, headers = {}) {
     const res = await fetch(`${base}/api${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'aeroclim', ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'aeroclim', ...(cookie ? { Cookie: cookie } : {}), ...fixed, ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = res.headers.get('set-cookie');
@@ -152,4 +158,4 @@ function startSmtpServer({ rejectAuth = false } = {}) {
 
 const linkToken = (mail) => mail.text.match(/#\/mot-de-passe\?token=([\w-]+)/)[1];
 
-module.exports = { EMPLOYEES_CSV, PASSWORD, fakeMailer, createTestDb, startApp, client, startSmtpServer, linkToken };
+module.exports = { EMPLOYEES_CSV, PASSWORD, fakeMailer, createTestDb, startApp, client, startSmtpServer, linkToken, lastNotification };

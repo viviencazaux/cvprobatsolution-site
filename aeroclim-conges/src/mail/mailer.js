@@ -117,10 +117,18 @@ function createMailer({ env = process.env, db = null, createTransport = nodemail
       const { password, ...rest } = settings;
       return { ...rest, hasPassword: Boolean(password) };
     },
+    /**
+     * Le mot de passe enregistré ne sert qu'à la boîte et au serveur pour lesquels il a été saisi : sinon, en changeant
+     * seulement le serveur, on pourrait le faire envoyer ailleurs et le récupérer.
+     */
+    needsPassword(input) {
+      const next = normalizeSettings(input);
+      return Boolean(!next.password && settings?.password && ['host', 'port', 'secure', 'user'].some((k) => next[k] !== settings[k]));
+    },
     /** Enregistre de nouveaux paramètres en base (mot de passe vide = inchangé). */
     saveSettings(input) {
       const current = settingsFromDb(db) || {};
-      const next = normalizeSettings({ ...current, ...input, password: input.password || current.password || settings?.password || '' });
+      const next = normalizeSettings({ ...current, ...input, password: input.password || settings?.password || '' });
       const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
       for (const k of KEYS) upsert.run(`smtp_${k}`, String(next[k] ?? ''));
       load();

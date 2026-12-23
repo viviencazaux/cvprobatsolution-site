@@ -1,24 +1,25 @@
 @echo off
-chcp 65001 >nul
 title AEROCLIM - Gestion des conges
 cd /d "%~dp0"
 where node >nul 2>nul
-if errorlevel 1 (
-  echo Node.js n'est pas installe. Telechargez la version LTS sur https://nodejs.org puis relancez ce fichier.
-  start https://nodejs.org
-  pause
-  exit /b 1
-)
-if not exist node_modules (
-  echo Installation des composants, patientez...
-  call npm install --omit=dev
-)
+if errorlevel 1 goto sans_node
+node outils\preparer.js
+if errorlevel 1 goto fin
 echo.
-echo L'application va s'ouvrir dans votre navigateur : http://localhost:3000
-echo Les identifiants provisoires sont dans le dossier data\identifiants-initiaux.csv
-echo Base de donnees utilisee : %~dp0data\conges.db
-echo Laissez cette fenetre ouverte pendant l'utilisation. Fermez-la pour arreter l'application.
+echo  Laissez cette fenetre ouverte pendant l'utilisation. Fermez-la pour arreter l'application.
 echo.
-start "" http://localhost:3000
-call npm start
+set OUVRIR_NAVIGATEUR=1
+node --no-warnings server.js
+
+:fin
+echo.
 pause
+exit /b
+
+:sans_node
+echo.
+echo  Node.js n'est pas installe sur cet ordinateur.
+echo  Sur la page qui s'ouvre, telechargez la version LTS et installez-la.
+echo  Relancez ensuite ce fichier.
+start "" https://nodejs.org/fr/download
+goto fin

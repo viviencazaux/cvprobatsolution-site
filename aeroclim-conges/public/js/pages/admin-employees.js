@@ -3,7 +3,7 @@
 import { $, debounce, formValues, html, mount, on } from '../core/dom.js';
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
-import { count, dateOfStamp, fold, num, plural, today } from '../core/format.js';
+import { count, dateOfStamp, dateShort, fold, num, plural, today } from '../core/format.js';
 import { enabledTypes, fullName, initials, me, state, types } from '../core/state.js';
 import { alertBox, askConfirm, busy, openDialog, toast, yearOptions } from '../core/ui.js';
 import { openAbsenceDialog } from '../parts/absence-dialog.js';
@@ -28,6 +28,13 @@ const totals = (u) => {
   };
 };
 const cell = (n) => (n ? num(n) : html`<span class="muted">–</span>`);
+/** Accès et présence en quelques mots : « · administrateur · part le 12/03/2027 » */
+const standing = (u) =>
+  [
+    u.role === 'admin' && 'administrateur',
+    u.departure_date ? `${u.active ? 'part' : 'sorti'} le ${dateShort(u.departure_date)}` : !u.active && 'désactivé',
+    u.active && u.must_change_password && 'jamais connecté',
+  ].filter(Boolean).map((text) => ` · ${text}`).join('');
 
 export async function render(root, { query }) {
   const thisYear = Number(today().slice(0, 4));
@@ -68,7 +75,7 @@ export async function render(root, { query }) {
       list.length
         ? html`<table class="table stackable employees"><thead><tr><th>Salarié</th><th>Adresse e-mail</th><th class="num">CP pris</th><th class="num">CP à venir</th><th class="num">Autres absences</th><th class="num">En attente</th><th></th></tr></thead><tbody>${list.map((u) => {
             const t = totals(u);
-            return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${u.role === 'admin' && ' · administrateur'}${!u.active ? ' · désactivé' : u.must_change_password && ' · jamais connecté'}</small></span></button></td>
+            return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${standing(u)}</small></span></button></td>
               <td data-label="E-mail"><span class="mail-cell"><input type="email" data-email value="${u.email || ''}" placeholder="Ajouter une adresse" aria-label="Adresse e-mail de ${fullName(u)}" autocomplete="off" spellcheck="false" class="${!u.email && 'is-missing'}"><i class="mail-state" aria-hidden="true"></i></span></td>
               <td class="num" data-label="CP pris">${cell(t.cp)}</td><td class="num" data-label="CP à venir">${cell(t.next)}</td><td class="num" data-label="Autres absences">${cell(t.other)}</td><td class="num" data-label="En attente">${cell(t.pending)}</td>
               <td class="end"><button type="button" class="btn btn-ghost btn-sm" data-open>Ouvrir</button></td></tr>`;
@@ -148,10 +155,12 @@ export async function render(root, { query }) {
     <div class="dates"><div class="field"><label for="u-last">Nom</label><input id="u-last" name="last_name" value="${u?.last_name || ''}" required></div>
       <div class="field"><label for="u-first">Prénom</label><input id="u-first" name="first_name" value="${u?.first_name || ''}" required></div></div>
     <div class="field"><label for="u-email">Adresse e-mail</label><input id="u-email" name="email" type="email" value="${u?.email || ''}" placeholder="pour les notifications et la première connexion"></div>
-    <div class="dates"><div class="field"><label for="u-role">Accès</label><select id="u-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' && html`selected`}>Administrateur</option></select></div>
-      <div class="field"><label for="u-hire">Date d'entrée</label><input id="u-hire" name="hire_date" type="date" value="${u?.hire_date || ''}"></div></div>
+    <div class="field"><label for="u-role">Accès</label><select id="u-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' && html`selected`}>Administrateur</option></select></div>
+    <div class="dates"><div class="field"><label for="u-hire">Date d'entrée</label><input id="u-hire" name="hire_date" type="date" value="${u?.hire_date || ''}"></div>
+      <div class="field"><label for="u-leave">Date de sortie</label><input id="u-leave" name="departure_date" type="date" value="${u?.departure_date || ''}"></div></div>
+    <p class="field-help">À remplir au départ du salarié : il reste dans la saisie de paie de son dernier mois, et son compte se ferme le lendemain. Son historique est gardé.</p>
     <label class="check"><input type="checkbox" name="on_planning" ${(u ? u.on_planning : true) && html`checked`}> Affiché dans le planning et dans la saisie de paie</label>
-    ${u && html`<label class="check"><input type="checkbox" name="active" ${u.active && html`checked`}> Compte actif (décocher au départ du salarié : son historique est gardé)</label>`}`;
+    ${u && html`<label class="check"><input type="checkbox" name="active" ${u.active && html`checked`}> Compte actif</label>`}`;
   const read = (form) => ({ ...formValues(form), on_planning: form.on_planning.checked, ...(form.active ? { active: form.active.checked } : {}) });
 
   function showPassword(user, password, heading) {

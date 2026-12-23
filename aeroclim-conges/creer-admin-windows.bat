@@ -1,26 +1,21 @@
 @echo off
-chcp 65001 >nul
 title AEROCLIM - Creer un compte administrateur
 cd /d "%~dp0"
 where node >nul 2>nul
-if errorlevel 1 (
-  echo Node.js n'est pas installe. Telechargez la version LTS sur https://nodejs.org puis relancez ce fichier.
-  pause
-  exit /b 1
-)
-if not exist node_modules call npm install --omit=dev
-echo Creation d'un compte administrateur (tous les droits).
-echo.
-set /p PRENOM=Prenom : 
-set /p NOM=Nom : 
-echo.
-echo Choisissez le mot de passe (au moins 8 caracteres, une lettre et un chiffre).
-node --no-warnings=ExperimentalWarning src\cli.js create-admin "%PRENOM%" "%NOM%"
-echo.
-echo Base de donnees utilisee : %~dp0data\conges.db
-echo Comptes administrateurs :
-node --no-warnings=ExperimentalWarning src\cli.js admins
-echo.
-echo IMPORTANT : lancez l'application avec demarrer-windows.bat de CE MEME dossier.
+if errorlevel 1 goto sans_node
+node outils\preparer.js
+if errorlevel 1 goto fin
+node --no-warnings src\cli.js create-admin
+
+:fin
 echo.
 pause
+exit /b
+
+:sans_node
+echo.
+echo  Node.js n'est pas installe sur cet ordinateur.
+echo  Sur la page qui s'ouvre, telechargez la version LTS et installez-la.
+echo  Relancez ensuite ce fichier.
+start "" https://nodejs.org/fr/download
+goto fin

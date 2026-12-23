@@ -1,4 +1,8 @@
-node_modules
-data
-.env
-test
+# Seuls ces fichiers entrent dans l'image
+*
+!package.json
+!package-lock.json
+!server.js
+!salaries.csv
+!src
+!public

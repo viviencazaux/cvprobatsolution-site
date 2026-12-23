@@ -6,7 +6,7 @@ import { icon } from '../core/icons.js';
 import { capitalize, count, dateLong, period, plural, relativeDay, today, weekday, weekdayDate, shortDayMonth, weekdayShort, addDays } from '../core/format.js';
 import { isAdmin, me, state, typeOf } from '../core/state.js';
 import { toast, yearOptions } from '../core/ui.js';
-import { counters, daysOf, emptyState, statusTag } from '../parts/bits.js';
+import { counters, daysOf, emptyState, movedNote, statusTag } from '../parts/bits.js';
 import { pendingCard, bindDecisions } from '../parts/pending.js';
 import { updateShell } from '../parts/shell.js';
 
@@ -48,9 +48,13 @@ function weekBoard(week) {
   </section>`;
 }
 
+/** Mot de passe à changer : montré à chacun, avant le reste. */
+const personalTodos = () => (me().weak_password ? [['error', html`<strong>Votre mot de passe est facile à deviner.</strong> Choisissez-en un autre, sans votre nom ni celui de l'entreprise.`, '#/profil', 'Le changer']] : []);
+
 /** Points à régler par l'administration, du plus gênant au moins gênant. */
 function todoList(a) {
   const items = [];
+  if (!a) return items;
   if (!a.mail.enabled) items.push(['error', html`<strong>Les e-mails ne partent pas encore.</strong> Indiquez la boîte d'envoi pour prévenir les salariés et les valideurs.`, '#/admin/parametres', 'Régler l’envoi']);
   else if (a.mail.failed || (a.mail.queued && a.mail.lastError)) items.push(['error', html`<strong>${count(a.mail.failed + a.mail.queued, 'e-mail')} en échec.</strong> ${a.mail.lastError}`, '#/admin/parametres?section=emails', 'Voir le détail']);
   if (a.credentialsFile) items.push(['warning', html`<strong>Le fichier des mots de passe provisoires existe toujours.</strong> Une fois les accès transmis, supprimez-le.`, '#/admin/parametres?section=etat', 'Le supprimer']);
@@ -68,12 +72,12 @@ export async function render(root) {
   async function draw() {
     const data = await api.get(`/home?year=${year()}`);
     const admin = isAdmin() && data.admin;
-    const items = admin ? todoList(admin) : [];
+    const items = [...personalTodos(), ...todoList(admin)];
     mount(
       root,
       html`<section class="hero"><div><h1>Bonjour ${me().first_name}</h1><p class="hero-date">${capitalize(dateLong(today()))}</p><p class="hero-text">${headline(data.upcoming)}</p></div>
           <a class="btn btn-yellow btn-lg" href="#/nouvelle-demande">${icon('add')}Poser une absence</a></section>
-        ${todos(items.filter(([kind]) => kind === 'error'))}
+        ${movedNote()}${todos(items.filter(([kind]) => kind === 'error'))}
         ${admin && html`<section class="section" aria-labelledby="pending-title">
           <header class="section-head"><h2 id="pending-title">À valider${admin.pendingCount > 0 && html` <b class="count">${admin.pendingCount}</b>`}</h2>${admin.pendingCount > 0 && html`<a class="link" href="#/admin/demandes">Toutes les demandes</a>`}</header>
           ${admin.pending.length ? html`<div class="pending-list">${admin.pending.map(pendingCard)}</div>` : html`<p class="card quiet">${icon('ok')}Aucune demande en attente. La paie de ${admin.payroll.label} est ${admin.payroll.status === 'closed' ? 'clôturée' : 'en cours de saisie'}.</p>`}

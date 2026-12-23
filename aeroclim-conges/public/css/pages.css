@@ -371,6 +371,7 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 .pay .n { text-align: center; color: #a5b1b9; font-variant-numeric: tabular-nums; }
 .pay .n.has { color: var(--encre); font-weight: 700; }
 .pay .is-proposed input { color: #7c8993; font-style: italic; }
+.pay .leaves { padding: 1px 5px; border-radius: 4px; background: var(--jaune-pale); color: #4f4600; font-size: 11px; font-weight: 600; }
 .pay .is-proposed .n.has { color: #66737d; font-weight: 600; }
 .pay .is-invalid { background: var(--rouge-pale) !important; border-color: var(--rouge) !important; }
 /* Un texte long s'ouvre en grand quand on le modifie */

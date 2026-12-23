@@ -133,11 +133,12 @@ test('saisie de paie : préremplissage, enregistrement ligne par ligne, clôture
     assert.equal(row.entry.meals, 19);
     assert.match(row.entry.absence_details, /Congés payés du 01\/03 au 03\/03 \(3 j ouvrables\)/);
 
-    r = await claire.put('/admin/payroll/2027-03', { partial: true, entries: [{ ...row.entry, user_id: id, meals: 40 }] });
+    r = await claire.put('/admin/payroll/2027-03', { entries: [{ user_id: id, meals: 40 }] });
     assert.equal(r.status, 400);
     assert.match(r.data.error, /Alice BERNARD.*Paniers repas/);
-    r = await claire.put('/admin/payroll/2027-03', { partial: true, entries: [{ ...row.entry, user_id: id, meals: 18, overtime_25: '4,5', bonus_amount: 150, bonus_label: 'Prime chantier' }] });
-    assert.deepEqual(r.data.saved, [id]);
+    r = await claire.put('/admin/payroll/2027-03', { entries: [{ user_id: id, meals: 18, overtime_25: '4,5', bonus_amount: 150, bonus_label: 'Prime chantier' }] });
+    assert.equal(r.data.entries[0].user_id, id);
+    assert.equal(r.data.entries[0].abs_cp, 3, 'les valeurs proposées des autres cases sont gardées');
     r = await claire.get('/admin/payroll/2027-03');
     row = r.data.rows.find((x) => x.user.id === id);
     assert.equal(row.saved, true);

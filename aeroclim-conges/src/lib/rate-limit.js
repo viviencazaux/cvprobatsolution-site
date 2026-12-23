@@ -4,6 +4,7 @@ const { fail } = require('./errors');
 
 /**
  * Compteur de tentatives en mémoire : au plus `max` par clé pendant `windowMs`.
+ * Une tentative est comptée avant d'être traitée : des requêtes envoyées toutes en même temps ne passent pas entre les mailles.
  * Les clés expirées sont supprimées au fil de l'eau (la mémoire reste bornée même en cas d'attaque).
  */
 function createLimiter({ max, windowMs, message }) {
@@ -23,15 +24,17 @@ function createLimiter({ max, windowMs, message }) {
   };
 
   return {
-    /** Refuse la requête si la limite est atteinte. */
-    check(key) {
-      if ((get(key)?.count || 0) >= max) fail(429, message);
-    },
-    /** Compte une tentative. */
-    hit(key) {
+    /** Compte une tentative, ou la refuse si la limite est atteinte. */
+    take(key) {
       const e = get(key);
+      if (e && e.count >= max) fail(429, message);
       if (e) e.count++;
       else entries.set(key, { count: 1, reset: Date.now() + windowMs });
+    },
+    /** Rend une tentative réussie : seules les erreurs comptent. */
+    giveBack(key) {
+      const e = get(key);
+      if (e && --e.count <= 0) entries.delete(key);
     },
     reset(key) {
       entries.delete(key);

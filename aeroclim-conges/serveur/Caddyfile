@@ -1,0 +1,25 @@
+# Adresse publique et HTTPS automatique. DOMAINE et IP_SERVEUR viennent du fichier .env.
+{
+	# Un navigateur qui ouvre l'adresse par IP n'annonce pas de nom : on lui présente le certificat de l'IP
+	default_sni {$IP_SERVEUR}
+}
+
+(application) {
+	encode zstd gzip
+	reverse_proxy conges:3000
+}
+
+# Adresse définitive : le certificat est obtenu dès que le domaine pointe vers ce serveur
+{$DOMAINE} {
+	import application
+}
+
+# Adresse provisoire, utilisable sans attendre le domaine (certificats de 6 jours, renouvelés tout seuls)
+https://{$IP_SERVEUR} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	import application
+}

@@ -10,11 +10,13 @@ const passwords = require('../lib/passwords');
 const leaveTypes = require('../leave-types');
 const payroll = require('../payroll');
 const { fail } = require('../lib/errors');
+const { isEmail, readText } = require('../lib/text');
+const { createLimiter } = require('../lib/rate-limit');
+const { transaction } = require('../db');
 const { publicUser } = require('../context');
 const { requireAuth, requireActivated } = require('../session');
 const { listPending, teamAbsences } = require('../requests');
 const { CREDENTIALS_FILE } = require('../seed');
-const { EMAIL_RE } = require('./auth');
 
 function meRoutes(ctx, sessions) {
   const { db, q } = ctx;
@@ -29,7 +31,10 @@ function meRoutes(ctx, sessions) {
 
   // Appelé au démarrage puis régulièrement : répond toujours, même sans connexion.
   router.get('/session', (req, res) => {
-    const base = { version: ctx.config.version || '', mailEnabled: Boolean(ctx.mailer?.enabled), today: cal.todayStr() };
+    const origin = `${req.protocol}://${req.host}`;
+    if (req.user?.role === 'admin') ctx.address.seenAt(origin);
+    // « moveTo » : adresse définitive à proposer à qui utilise encore l'adresse provisoire
+    const base = { version: ctx.config.version || '', mailEnabled: Boolean(ctx.mailer?.enabled), today: cal.todayStr(), moveTo: ctx.address.betterThan(origin) };
     if (!req.user) return res.json({ ...base, user: null });
     const last = db.prepare('SELECT id, message FROM notifications WHERE user_id = ? AND is_read = 0 ORDER BY id DESC LIMIT 1').get(req.user.id);
     res.json({
@@ -87,24 +92,45 @@ function meRoutes(ctx, sessions) {
   // ---------- Profil ----------
   router.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user), otherSessions: sessions.countOthers(req) }));
 
-  router.patch('/me', requireAuth, requireActivated, (req, res) => {
-    const email = String(req.body?.email ?? '').trim();
-    if (email && !EMAIL_RE.test(email)) fail(400, 'Adresse e-mail invalide.');
-    db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email || null, req.user.id);
-    ctx.audit(req.user.id, 'email_changed');
-    res.json({ user: publicUser(q.userById.get(req.user.id)) });
+  // Changer d'adresse ou de mot de passe demande le mot de passe actuel : une session laissée ouverte ne suffit pas.
+  const confirmations = createLimiter({ max: 8, windowMs: 15 * 60_000, message: 'Trop d’essais avec un mauvais mot de passe. Réessayez dans 15 minutes.' });
+  async function confirmPassword(user, password) {
+    confirmations.take(user.id);
+    if (!(await passwords.verify(String(password || '').slice(0, 200), user.password_hash))) fail(400, 'Le mot de passe actuel est incorrect.');
+    confirmations.reset(user.id);
+  }
+
+  router.patch('/me', requireAuth, requireActivated, async (req, res) => {
+    const { user } = req;
+    const email = readText(req.body?.email, 201) || null;
+    if (email && !isEmail(email)) fail(400, 'Adresse e-mail invalide.');
+    if (email === user.email) return res.json({ user: publicUser(user) });
+    await confirmPassword(user, req.body?.password);
+    // L'adresse sert aussi à se connecter : prendre celle d'un collègue l'empêcherait d'utiliser la sienne
+    if (email && q.usersByEmail.all(email).some((u) => u.id !== user.id)) fail(409, "Cette adresse est déjà utilisée par un autre compte. Voyez avec l'administration.");
+    transaction(db, () => {
+      db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, user.id);
+      ctx.revokeLinks(user.id);
+    });
+    ctx.audit(user.id, 'email_changed');
+    if (user.email) ctx.warnOldAddress(user, email);
+    res.json({ user: publicUser(q.userById.get(user.id)) });
   });
 
-  router.post('/me/password', requireAuth, (req, res) => {
-    const current = String(req.body?.current || '').slice(0, 200);
+  router.post('/me/password', requireAuth, async (req, res) => {
+    const { user } = req;
     const next = String(req.body?.password || '');
     // À la première connexion, le mot de passe provisoire vient d'être saisi : on ne le redemande pas
-    if (!req.user.must_change_password && !passwords.verify(current, req.user.password_hash)) fail(400, 'Le mot de passe actuel est incorrect.');
-    passwords.checkRules(next, req.user);
-    if (passwords.verify(next, req.user.password_hash)) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(passwords.hash(next), req.user.id);
-    sessions.closeOthers(req);
-    ctx.audit(req.user.id, 'password_changed');
+    if (!user.must_change_password) await confirmPassword(user, req.body?.current);
+    passwords.checkRules(next, user);
+    if (await passwords.verify(next, user.password_hash)) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
+    const hash = await passwords.hash(next);
+    transaction(db, () => {
+      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, weak_password = 0 WHERE id = ?').run(hash, user.id);
+      ctx.revokeLinks(user.id);
+      sessions.closeOthers(req);
+    });
+    ctx.audit(user.id, 'password_changed');
     res.json({ ok: true });
   });
 

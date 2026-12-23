@@ -48,7 +48,7 @@ function createApp({ db, mailer = null, queue = null, config = {}, log = console
   );
   app.get('/health', (_req, res) => {
     db.prepare('SELECT 1').get();
-    res.json({ ok: true, version: config.version });
+    res.json({ ok: true, app: 'aeroclim-conges', version: config.version });
   });
 
   // ---------- API ----------
@@ -83,7 +83,6 @@ function createApp({ db, mailer = null, queue = null, config = {}, log = console
   );
   app.use((_req, res) => res.status(404).type('text/plain').send('Page introuvable.'));
 
-  // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Requête invalide.' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Trop de données envoyées en une fois.' });

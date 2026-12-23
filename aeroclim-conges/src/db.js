@@ -166,6 +166,9 @@ function migrate(db) {
   addColumn('leave_requests', 'batch_id', 'TEXT');
   addColumn('users', 'on_planning', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('users', 'last_login_at', 'TEXT');
+  addColumn('users', 'departure_date', 'TEXT');
+  addColumn('users', 'weak_password', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('payroll_months', 'cp_unit', 'TEXT');
   addColumn('sessions', 'ttl', 'INTEGER NOT NULL DEFAULT 43200000');
   db.exec('CREATE INDEX IF NOT EXISTS idx_leave_batch ON leave_requests(batch_id)');
 

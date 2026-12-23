@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startApp } = require('./helpers');
+const { startApp, lastNotification } = require('./helpers');
 
 const CP = { type: 'cp', start_date: '2027-03-01', end_date: '2027-03-05' };
 
@@ -166,15 +166,18 @@ test('absence saisie pour plusieurs personnes (fermeture), puis annulée en une 
     const ids = ['alice.bernard', 'karim.petit', 'nina.roux', 'claire.durand'].map(app.id);
     let r = await claire.post('/admin/requests', { user_ids: ids, type: 'cp', start_date: '2027-08-02', end_date: '2027-08-21', comment: 'Fermeture annuelle' });
     assert.equal(r.status, 201);
-    assert.equal(r.data.created.length, 3);
+    assert.deepEqual(r.data.created.map((c) => [c.name, c.status, c.days]), [['Karim PETIT', 'approved', 18], ['Nina ROUX', 'approved', 18]]);
     assert.deepEqual(r.data.skipped.map((s) => s.name), ['Alice BERNARD']);
-    assert.equal(r.data.created[0].status, 'approved');
-    assert.equal(r.data.created[0].days, 18);
+    // Personne ne valide sa propre absence : celle de l'administratrice part chez l'autre administrateur
+    assert.equal(r.data.own.status, 'pending');
+    assert.equal(r.data.own.validator, 'Hugo MOREL');
+    assert.match(lastNotification(app, 'hugo.morel'), /Claire DURAND demande.*À valider en priorité par vous/);
     await app.queue.idle();
     assert.deepEqual(app.mailer.sent.map((m) => m.to), ['karim@example.test']);
     r = await claire.post(`/admin/batches/${r.data.batchId}/cancel`);
     assert.equal(r.data.cancelled, 3);
-    assert.equal(app.db.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'approved'").get().n, 0);
+    assert.equal(app.db.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'approved' OR user_id = ? AND status = 'pending'").get(app.id('claire.durand')).n, 0);
+    assert.match(lastNotification(app, 'hugo.morel'), /Claire DURAND a annulé sa demande/);
     assert.equal((await claire.post('/admin/batches/inconnu/cancel')).status, 404);
     // Une seule personne déjà absente : message clair
     r = await claire.post('/admin/requests', { user_id: app.id('alice.bernard'), type: 'maladie', start_date: '2027-08-10', end_date: '2027-08-10' });

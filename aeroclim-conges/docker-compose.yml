@@ -1,10 +1,47 @@
+# AEROCLIM Congés sur un serveur : l'application, et Caddy qui gère l'adresse publique et le HTTPS.
+# Installation et mises à jour : sudo bash serveur/installer.sh (voir README.md)
+name: aeroclim-conges
+
+x-commun: &commun
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
 services:
   conges:
+    <<: *commun
     build: .
-    container_name: aeroclim-conges
-    restart: unless-stopped
+    image: aeroclim-conges
     env_file: .env
-    ports:
-      - "127.0.0.1:3000:3000"
+    environment:
+      # Fixés ici pour qu'un .env copié depuis un poste ne puisse pas les changer
+      PORT: "3000"
+      DATA_DIR: /app/data
     volumes:
       - ./data:/app/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+
+  caddy:
+    <<: *commun
+    image: caddy:2-alpine
+    depends_on:
+      conges: { condition: service_healthy }
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAINE: ${DOMAINE:?indiquez DOMAINE dans le fichier .env}
+      IP_SERVEUR: ${IP_SERVEUR:?indiquez IP_SERVEUR dans le fichier .env}
+    volumes:
+      - ./serveur/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificats:/data
+      - reglages_caddy:/config
+
+volumes:
+  certificats:
+  reglages_caddy:

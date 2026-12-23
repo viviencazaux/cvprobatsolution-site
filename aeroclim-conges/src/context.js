@@ -4,6 +4,7 @@
 
 const { fullName } = require('./lib/names');
 const { renderMail } = require('./mail/templates');
+const { createPublicAddress } = require('./public-address');
 
 function createContext({ db, mailer, queue, config = {}, log = console.log }) {
   const q = {
@@ -25,8 +26,8 @@ function createContext({ db, mailer, queue, config = {}, log = console.log }) {
 
   const audit = (userId, action, details) => q.addAudit.run(userId, action, details ? JSON.stringify(details) : null);
 
-  /** Adresse publique de l'application, sans barre oblique finale ('' si elle n'est pas configurée). */
-  const appUrl = () => (settings.get('app_url') || config.appUrl || '').replace(/\/+$/, '');
+  const address = createPublicAddress({ settings, config, onReady: announceAddress });
+  const appUrl = address.current;
 
   /**
    * Prévient une personne dans l'application et par e-mail (si elle a une adresse).
@@ -48,6 +49,42 @@ function createContext({ db, mailer, queue, config = {}, log = console.log }) {
     queue?.enqueue({ userId: user.id, to: user.email, subject, text, html, kind: 'notification' });
   }
 
+  /** L'application répond à son adresse définitive : les administrateurs l'apprennent. */
+  function announceAddress(url) {
+    log(`Adresse définitive en service : ${url}`);
+    audit(null, 'address_ready', { url });
+    for (const a of q.admins.all()) {
+      notify(a, {
+        message: `L'application est maintenant à son adresse définitive : ${url}. Les e-mails utilisent désormais cette adresse.`,
+        link: '#/admin/parametres',
+        subject: "L'application de congés est à son adresse définitive",
+        mail: {
+          title: "L'adresse définitive fonctionne",
+          paragraphs: [`L'application de gestion des congés est maintenant à l'adresse ${url}. C'est celle à donner à tout le monde ; les e-mails l'utilisent dès maintenant.`],
+          buttonLabel: "Ouvrir l'application",
+        },
+      });
+    }
+  }
+
+  /** Prévient l'ancienne adresse d'un compte quand elle est remplacée : si ce n'est pas voulu, la personne peut réagir. */
+  function warnOldAddress(user, newEmail) {
+    const { text, html } = renderMail({
+      title: 'Votre adresse e-mail a changé',
+      firstName: user.first_name,
+      paragraphs: [
+        newEmail
+          ? "Votre compte de l'application de gestion des congés AEROCLIM utilise maintenant une autre adresse e-mail. Les prochains messages n'arriveront plus ici."
+          : "L'adresse e-mail de votre compte a été retirée de l'application de gestion des congés AEROCLIM. Vous ne recevrez plus de message ici.",
+      ],
+      notes: ["Si vous n'êtes pas à l'origine de ce changement, prévenez tout de suite l'administration AEROCLIM."],
+    });
+    queue?.enqueue({ userId: user.id, to: user.email, subject: 'Votre adresse e-mail a changé – AEROCLIM Congés', text, html, kind: 'notification' });
+  }
+
+  /** Annule les liens de mot de passe déjà envoyés à une personne (adresse corrigée, mot de passe changé…). */
+  const revokeLinks = (userId) => db.prepare('DELETE FROM password_tokens WHERE user_id = ?').run(userId);
+
   // ---------- Valideurs ----------
   /** Administrateurs pouvant valider les demandes d'une personne, dans l'ordre proposé par défaut. */
   function validatorsFor(user) {
@@ -62,14 +99,17 @@ function createContext({ db, mailer, queue, config = {}, log = console.log }) {
       .sort((a, b) => rank(a) - rank(b) || a.last_name.localeCompare(b.last_name, 'fr'));
   }
 
-  /** Valideurs concernés par une demande (tous les administrateurs pour les anciennes demandes sans valideur). */
+  /**
+   * Valideurs concernés par une demande : ceux qu'elle désigne, s'ils sont toujours administrateurs.
+   * À défaut (ancienne demande, valideurs partis ou redevenus salariés), tous les administrateurs.
+   */
   function requestValidators(request) {
-    const ids = [request.validator_id, request.backup_validator_id].filter(Boolean);
-    const list = ids.length ? ids.map((id) => q.userById.get(id)).filter((u) => u?.active) : q.admins.all();
-    return list.filter((u) => u.id !== request.user_id);
+    const admins = q.admins.all().filter((u) => u.id !== request.user_id);
+    const chosen = [request.validator_id, request.backup_validator_id].map((id) => admins.find((a) => a.id === id)).filter(Boolean);
+    return chosen.length ? chosen : admins;
   }
 
-  return { db, mailer, queue, config, log, q, settings, audit, appUrl, notify, validatorsFor, requestValidators, fullName };
+  return { db, mailer, queue, config, log, q, settings, audit, address, appUrl, notify, warnOldAddress, revokeLinks, validatorsFor, requestValidators, fullName };
 }
 
 /** Informations d'un compte transmises au navigateur (jamais l'empreinte du mot de passe). */
@@ -83,7 +123,9 @@ function publicUser(u) {
     role: u.role,
     active: Boolean(u.active),
     must_change_password: Boolean(u.must_change_password),
+    weak_password: Boolean(u.weak_password),
     hire_date: u.hire_date,
+    departure_date: u.departure_date,
     on_planning: Boolean(u.on_planning),
     last_login_at: u.last_login_at,
   };

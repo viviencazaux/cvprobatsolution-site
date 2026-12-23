@@ -7,30 +7,49 @@ const cal = require('../lib/calendar');
 const passwords = require('../lib/passwords');
 const leaveTypes = require('../leave-types');
 const { fail } = require('../lib/errors');
+const { isEmail, readText } = require('../lib/text');
 const { transaction } = require('../db');
 const { publicUser } = require('../context');
 const { makeUsername, titleCase } = require('../lib/names');
-const { sendPasswordLink, linkBase, EMAIL_RE } = require('./auth');
+const { sendPasswordLink, linkBase } = require('./auth');
 
 function adminUserRoutes(ctx, sessions) {
-  const { db, q, audit, fullName } = ctx;
+  const { db, q, audit, notify, revokeLinks, fullName } = ctx;
   const router = express.Router();
 
   const find = (id) => q.userById.get(Number(id)) || fail(404, 'Salarié introuvable.');
 
   /** Champs reçus du formulaire ; ceux qui sont absents gardent leur valeur actuelle. */
   function readUser(body, existing) {
-    const text = (key) => String(body?.[key] ?? existing?.[key] ?? '').trim().slice(0, 200);
+    const text = (key) => readText(body?.[key] ?? existing?.[key], 201);
     const flag = (key, fallback) => (body?.[key] === undefined ? (existing ? existing[key] : fallback) : body[key] ? 1 : 0);
+    const date = (key, label) => {
+      const value = text(key) || null;
+      if (value && !cal.parseDate(value)) fail(400, `${label} invalide.`);
+      return value;
+    };
     const first_name = titleCase(text('first_name'));
     const last_name = text('last_name').toUpperCase();
     if (!first_name || !last_name) fail(400, 'Le nom et le prénom sont obligatoires.');
     const email = text('email') || null;
-    if (email && !EMAIL_RE.test(email)) fail(400, 'Adresse e-mail invalide.');
-    const hire_date = text('hire_date') || null;
-    if (hire_date && !cal.parseDate(hire_date)) fail(400, "Date d'entrée invalide.");
+    if (email && !isEmail(email)) fail(400, 'Adresse e-mail invalide.');
+    const hire_date = date('hire_date', "Date d'entrée");
     const role = (body?.role ?? existing?.role) === 'admin' ? 'admin' : 'employee';
-    return { first_name, last_name, email, hire_date, role, active: flag('active', 1), on_planning: flag('on_planning', 1) };
+    return { first_name, last_name, email, hire_date, role, on_planning: flag('on_planning', 1), ...readPresence(flag('active', 1), date('departure_date', 'Date de sortie'), existing, hire_date) };
+  }
+
+  /**
+   * Compte actif et date de sortie vont ensemble : un compte désactivé reçoit la date du jour, une date passée désactive le compte.
+   * La personne reste dans la saisie de paie jusqu'au mois de sa sortie.
+   */
+  function readPresence(active, departure, existing, hireDate) {
+    const today = cal.todayStr();
+    const comesBack = existing && !existing.active && active && departure === existing.departure_date;
+    if (comesBack && departure && departure < today) return { active: 1, departure_date: null };
+    if (departure && hireDate && departure < hireDate) fail(400, "La date de sortie est avant la date d'entrée.");
+    if (departure && departure < today) return { active: 0, departure_date: departure };
+    if (existing?.active && !active && !departure) return { active: 0, departure_date: today };
+    return { active, departure_date: departure };
   }
 
   /** Une même adresse sur deux comptes fonctionne pour les notifications, mais pas pour se connecter. */
@@ -42,26 +61,45 @@ function adminUserRoutes(ctx, sessions) {
       : null;
   }
 
+  /** Un nouvel administrateur voit tout : les autres administrateurs en sont prévenus. */
+  function announceNewAdmin(user, by) {
+    for (const a of q.admins.all()) {
+      if (a.id === by.id || a.id === user.id) continue;
+      notify(a, {
+        message: `${fullName(by)} a donné les droits d'administrateur à ${fullName(user)}.`,
+        link: '#/admin/salaries',
+        subject: `Nouvel administrateur : ${fullName(user)}`,
+        mail: {
+          title: 'Un nouvel administrateur',
+          paragraphs: [`${fullName(by)} a donné les droits d'administrateur à ${fullName(user)} : cette personne peut valider les congés, gérer les comptes et saisir la paie.`],
+          buttonLabel: 'Voir les salariés',
+        },
+      });
+    }
+  }
+
   router.get('/users', (req, res) => {
     const year = Number(req.query.year) || Number(cal.todayStr().slice(0, 4));
     const users = db.prepare('SELECT * FROM users ORDER BY active DESC, last_name, first_name').all();
     res.json(users.map((u) => ({ ...publicUser(u), counters: leaveTypes.computeCounters(db, u, year) })));
   });
 
-  router.post('/users', (req, res) => {
+  router.post('/users', async (req, res) => {
     const data = readUser(req.body);
-    const username = String(req.body?.username || '').trim().toLowerCase() || makeUsername(data.first_name, data.last_name);
+    const username = readText(req.body?.username, 61).toLowerCase() || makeUsername(data.first_name, data.last_name);
     if (!/^[a-z0-9.-]{3,60}$/.test(username)) fail(400, 'Identifiant invalide (lettres minuscules sans accent, chiffres, points et tirets).');
-    if (q.userByUsername.get(username)) fail(409, `L'identifiant « ${username} » existe déjà.`);
     const password = passwords.generate();
+    const hash = await passwords.hash(password);
+    if (q.userByUsername.get(username)) fail(409, `L'identifiant « ${username} » existe déjà.`);
     const info = db
       .prepare(
-        `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password, active, hire_date, on_planning)
-         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password, active, hire_date, departure_date, on_planning)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
       )
-      .run(username, data.first_name, data.last_name, data.email, data.role, passwords.hashGenerated(password), data.active, data.hire_date, data.on_planning);
+      .run(username, data.first_name, data.last_name, data.email, data.role, hash, data.active, data.hire_date, data.departure_date, data.on_planning);
     const user = q.userById.get(info.lastInsertRowid);
     audit(req.user.id, 'user_created', { id: user.id, username });
+    if (user.role === 'admin') announceNewAdmin(user, req.user);
     res.status(201).json({ user: publicUser(user), temporaryPassword: password, warning: sharedEmailWarning(user) });
   });
 
@@ -71,21 +109,30 @@ function adminUserRoutes(ctx, sessions) {
     if (existing.id === req.user.id && (data.role !== 'admin' || !data.active)) {
       fail(400, 'Vous ne pouvez pas retirer vos propres droits administrateur ni désactiver votre compte.');
     }
-    db.prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, role = ?, hire_date = ?, active = ?, on_planning = ? WHERE id = ?').run(
-      data.first_name, data.last_name, data.email, data.role, data.hire_date, data.active, data.on_planning, existing.id
-    );
-    if (!data.active) sessions.closeAll(existing.id);
+    const newEmail = data.email !== existing.email;
+    transaction(db, () => {
+      db.prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, role = ?, hire_date = ?, departure_date = ?, active = ?, on_planning = ? WHERE id = ?').run(
+        data.first_name, data.last_name, data.email, data.role, data.hire_date, data.departure_date, data.active, data.on_planning, existing.id
+      );
+      if (!data.active) sessions.closeAll(existing.id);
+      // Une invitation partie à une adresse corrigée depuis ne doit plus ouvrir le compte
+      if (newEmail || !data.active) revokeLinks(existing.id);
+    });
     const user = q.userById.get(existing.id);
     audit(req.user.id, 'user_updated', { id: existing.id });
-    res.json({ user: publicUser(user), warning: data.email !== existing.email ? sharedEmailWarning(user) : null });
+    if (user.role === 'admin' && existing.role !== 'admin') announceNewAdmin(user, req.user);
+    if (newEmail && existing.email && existing.role === 'admin') ctx.warnOldAddress(existing, user.email);
+    res.json({ user: publicUser(user), warning: newEmail ? sharedEmailWarning(user) : null });
   });
 
   // Mot de passe provisoire à donner de vive voix (salarié sans e-mail)
-  router.post('/users/:id/reset-password', (req, res) => {
+  router.post('/users/:id/reset-password', async (req, res) => {
     const user = find(req.params.id);
     const password = passwords.generate();
+    const hash = await passwords.hash(password);
     transaction(db, () => {
-      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(passwords.hashGenerated(password), user.id);
+      db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, weak_password = 0 WHERE id = ?').run(hash, user.id);
+      revokeLinks(user.id);
       if (user.id !== req.user.id) sessions.closeAll(user.id);
     });
     audit(req.user.id, 'password_reset', { id: user.id });

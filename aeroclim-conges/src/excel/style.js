@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ExcelJS = require('exceljs');
+const { clean } = require('../lib/text');
 
 const LOGO_FILE = path.join(__dirname, '..', '..', 'public', 'img', 'logo.png');
 const C = { red: 'FFCD2B29', yellow: 'FFFBED4E', black: 'FF1E1D1B', green: 'FF1B7A43', grey: 'FF55606A', line: 'FFD9E2E7', stripe: 'FFF5F8FA' };
@@ -70,7 +71,7 @@ async function buildSheet({ sheetName, title, subtitle, subtitleColor = C.grey, 
     columns.forEach((c, i) => {
       const cell = line.getCell(i + 1);
       const v = row[c.key];
-      cell.value = c.num ? (v === null || v === undefined ? null : Number(v)) : (v ?? '');
+      cell.value = c.num ? (v === null || v === undefined ? null : Number(v)) : clean(v);
       if (c.num) cell.numFmt = quietZero(c.num);
       cell.font = i === 0 ? { ...FONT, bold: true } : FONT;
       cell.alignment = { horizontal: c.num ? 'center' : 'left', vertical: 'top', wrapText: Boolean(c.wrap) };

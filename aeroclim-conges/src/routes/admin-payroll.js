@@ -16,30 +16,18 @@ function adminPayrollRoutes(ctx) {
 
   router.get('/payroll/:month', (req, res) => res.json(payroll.getMonth(db, req.params.month)));
 
-  // Enregistre une ou plusieurs lignes (la page enregistre chaque ligne modifiée au fil de la saisie)
+  // Enregistre les cases modifiées, au fil de la saisie, et renvoie les lignes complètes (un collègue a pu y toucher aussi)
   router.put('/payroll/:month', (req, res) => {
     const { month } = req.params;
-    if (payroll.monthStatus(db, month) === 'closed') fail(409, 'Ce mois est clôturé. Rouvrez-le pour modifier la saisie.');
-    const entries = Array.isArray(req.body?.entries) ? req.body.entries : fail(400, 'Aucune saisie reçue.');
-    const saved = transaction(db, () => payroll.saveEntries(db, month, entries, req.user.id));
-    if (!req.body.partial) {
-      audit(req.user.id, 'payroll_saved', { month, count: saved.length });
-      return res.json(payroll.getMonth(db, month));
-    }
-    res.json({ saved });
+    if (payroll.monthStatus(db, month) === 'closed') fail(409, 'Ce mois vient d’être clôturé. Rechargez la page ; pour modifier la saisie, rouvrez-le.');
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 1000) : fail(400, 'Aucune saisie reçue.');
+    res.json({ entries: transaction(db, () => payroll.saveEntries(db, month, entries, req.user.id)) });
   });
 
   router.post('/payroll/:month/close', (req, res) => {
     const { month } = req.params;
-    transaction(db, () => {
-      // Enregistre les valeurs proposées des lignes jamais modifiées, pour figer le mois
-      const missing = payroll.getMonth(db, month).rows.filter((r) => !r.saved).map((r) => ({ ...r.entry, user_id: r.user.id }));
-      if (missing.length) payroll.saveEntries(db, month, missing, req.user.id);
-      db.prepare(
-        `INSERT INTO payroll_months (month, status, closed_by, closed_at) VALUES (?, 'closed', ?, datetime('now'))
-         ON CONFLICT (month) DO UPDATE SET status = 'closed', closed_by = excluded.closed_by, closed_at = excluded.closed_at`
-      ).run(month, req.user.id);
-    });
+    if (payroll.monthStatus(db, month) === 'closed') fail(409, 'Ce mois est déjà clôturé. Rechargez la page.');
+    transaction(db, () => payroll.closeMonth(db, month, req.user.id));
     audit(req.user.id, 'payroll_closed', { month });
     const data = payroll.getMonth(db, month);
     const by = fullName(req.user);
@@ -62,7 +50,7 @@ function adminPayrollRoutes(ctx) {
 
   router.post('/payroll/:month/reopen', (req, res) => {
     const { month } = req.params;
-    db.prepare("UPDATE payroll_months SET status = 'draft', closed_by = NULL, closed_at = NULL WHERE month = ?").run(month);
+    payroll.reopenMonth(db, month);
     audit(req.user.id, 'payroll_reopened', { month });
     res.json(payroll.getMonth(db, month));
   });

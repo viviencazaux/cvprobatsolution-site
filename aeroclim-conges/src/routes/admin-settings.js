@@ -9,10 +9,10 @@ const cal = require('../lib/calendar');
 const backup = require('../backup');
 const leaveTypes = require('../leave-types');
 const { fail } = require('../lib/errors');
+const { isEmail, readText } = require('../lib/text');
 const { explainError, normalizeSettings } = require('../mail/mailer');
 const { renderMail } = require('../mail/templates');
 const { CREDENTIALS_FILE } = require('../seed');
-const { EMAIL_RE } = require('./auth');
 const { describeRequest } = require('../lib/format');
 const { monthLabel } = require('../payroll');
 
@@ -46,6 +46,8 @@ const AUDIT_LABELS = {
   credentials_file_deleted: 'Fichier des mots de passe provisoires supprimé',
   backup_downloaded: 'Sauvegarde téléchargée',
   admin_created_cli: 'Administrateur créé depuis le poste',
+  user_departed: 'Compte fermé à la date de sortie',
+  address_ready: 'Adresse définitive en service',
   balance_adjusted: 'Correction de solde (ancienne version)',
   balance_adjustment_deleted: 'Correction de solde supprimée (ancienne version)',
 };
@@ -62,6 +64,7 @@ function adminSettingsRoutes(ctx) {
       defaultValidator: first?.id || null,
       defaultBackup: settings.get('default_validator_id') && !settings.get('default_backup_validator_id') ? null : second?.id || null,
       appUrl: ctx.appUrl(),
+      address: ctx.address.describe(),
       ...leaveTypes.leaveSettings(db),
       leaveTypes: leaveTypes.LEAVE_TYPES.map((t) => ({ code: t.code, label: t.label })),
     };
@@ -85,7 +88,8 @@ function adminSettingsRoutes(ctx) {
       settings.set('default_backup_validator_id', second || '');
     }
     if (has('appUrl')) {
-      const url = String(body.appUrl || '').trim().replace(/\/+$/, '');
+      if (ctx.address.describe().fixed) fail(400, "Cette adresse est fixée par l'installation du serveur.");
+      const url = readText(body.appUrl, 300).replace(/\/+$/, '');
       if (url && !/^https?:\/\/[^\s/]+$/.test(url)) fail(400, "Adresse de l'application invalide (exemple : https://conges.aeroclim.fr).");
       settings.set('app_url', url);
     }
@@ -100,6 +104,9 @@ function adminSettingsRoutes(ctx) {
     res.json(currentSettings());
   });
 
+  // Vérifie tout de suite si l'adresse définitive répond, sans attendre le prochain contrôle automatique
+  router.post('/address/check', async (_req, res) => res.json({ ready: await ctx.address.check(), address: ctx.address.describe() }));
+
   // ---------- Boîte d'envoi ----------
   const mailState = () => ({ enabled: Boolean(mailer?.enabled), source: mailer?.source || null, settings: mailer?.publicSettings?.() || null, stats: queue?.stats() || null });
 
@@ -107,17 +114,18 @@ function adminSettingsRoutes(ctx) {
 
   router.put('/mail-settings', (req, res) => {
     const s = normalizeSettings({
-      host: String(req.body?.host || '').trim(),
+      host: readText(req.body?.host, 201).toLowerCase(),
       port: Number(req.body?.port),
       secure: Boolean(req.body?.secure),
-      user: String(req.body?.user || '').trim(),
-      password: String(req.body?.password || ''),
-      from: String(req.body?.from || '').trim().slice(0, 200),
+      user: readText(req.body?.user, 201),
+      password: String(req.body?.password || '').slice(0, 500),
+      from: readText(req.body?.from, 200),
     });
     if (!/^[a-z0-9.-]+$/i.test(s.host)) fail(400, 'Serveur SMTP invalide (exemple : ssl0.ovh.net).');
     if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) fail(400, 'Port invalide (465 ou 587 en général).');
-    if (s.user && !EMAIL_RE.test(s.user) && !/^[\w.-]+$/.test(s.user)) fail(400, "Adresse de la boîte d'envoi invalide.");
+    if (s.user && !isEmail(s.user) && !/^[\w.-]{1,200}$/.test(s.user)) fail(400, "Adresse de la boîte d'envoi invalide.");
     if (/[\r\n]/.test(s.from)) fail(400, "Nom d'expéditeur invalide.");
+    if (mailer.needsPassword(s)) fail(400, "Vous avez changé d'adresse ou de serveur : saisissez aussi le mot de passe de cette boîte.");
     mailer.saveSettings(s);
     queue?.resume();
     audit(req.user.id, 'mail_settings_updated', { host: s.host, port: s.port, user: s.user });
@@ -132,9 +140,9 @@ function adminSettingsRoutes(ctx) {
 
   // Envoi immédiat, pour afficher tout de suite le résultat ou la cause de l'échec
   router.post('/test-email', async (req, res) => {
-    const to = String(req.body?.to || req.user.email || '').trim();
+    const to = readText(req.body?.to || req.user.email, 201);
     if (!to) fail(400, 'Indiquez une adresse de destination pour le test.');
-    if (!EMAIL_RE.test(to)) fail(400, 'Adresse de destination invalide.');
+    if (!isEmail(to)) fail(400, 'Adresse de destination invalide.');
     if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas encore configuré : remplissez les paramètres et enregistrez-les d'abord.");
     const { text, html } = renderMail({
       title: "L'envoi d'e-mails fonctionne",
@@ -163,13 +171,18 @@ function adminSettingsRoutes(ctx) {
       version: config.version || '',
       https: req.secure,
       appUrl: ctx.appUrl(),
+      address: ctx.address.describe(),
       mail: { enabled: Boolean(mailer?.enabled), ...queue.stats() },
       users: {
         active: count('SELECT COUNT(*) AS n FROM users WHERE active = 1'),
         withEmail: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND email IS NOT NULL AND email != ''"),
         connected: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND must_change_password = 0'),
       },
-      backups: { count: backups.length, last: backups.at(-1)?.slice(7, 17) || null },
+      backups: {
+        count: backups.length,
+        last: backups.at(-1)?.slice(7, 17) || null,
+        lastDownload: db.prepare("SELECT MAX(created_at) AS t FROM audit_log WHERE action = 'backup_downloaded'").get().t,
+      },
       credentialsFile: Boolean(credentialsFile && fs.existsSync(credentialsFile)),
     });
   });
@@ -198,13 +211,14 @@ function adminSettingsRoutes(ctx) {
       if (!r) return null;
       return ids.length > 1 ? `${ids.length} personnes, ${describeRequest(r)}` : `${fullName(q.userById.get(r.user_id))}, ${describeRequest(r)}`;
     }
-    if (/^(user_|password_reset$)/.test(action)) return fullName(q.userById.get(Number(details.id) || 0)) || null;
+    if (/^(user_|password_reset$)/.test(action) && details.id) return fullName(q.userById.get(Number(details.id) || 0)) || null;
     if (/^payroll_/.test(action)) return monthLabel(details.month);
     if (action === 'mail_test_sent') return details.to;
     if (action === 'invite_all') return `${details.count ?? details.sent ?? 0} e-mail(s)`;
     if (action === 'batch_cancelled') return `${details.count} personnes`;
     if (action === 'requests_exported') return String(details.year);
     if (action === 'admin_created_cli') return details.username;
+    if (action === 'address_ready') return details.url;
     return null;
   }
 

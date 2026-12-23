@@ -51,10 +51,14 @@ export async function render(root) {
         (r) => html`<tr data-id="${r.id}"><td class="strong">${r.last_name} ${r.first_name}</td><td>${typeTag(r.type)}</td><td>${capitalize(period(r))}</td><td class="num">${daysOf(r)}</td>
           <td>${statusTag(r.status)}${r.decided_by_name && html`<small class="muted block-sm">${r.decided_by_name}${r.decided_at && `, ${dateOfStamp(r.decided_at)}`}</small>`}</td>
           <td class="small">${r.comment && html`<p>${r.comment}</p>`}${r.admin_comment && html`<p class="muted">Réponse : ${r.admin_comment}</p>`}</td>
-          <td class="end">${r.status === 'approved' && (r.user_id !== me().id || r.batch_id) && html`<button type="button" class="btn btn-ghost btn-sm" data-cancel>Annuler</button>`}</td></tr>`
+          <td class="end">${canCancel(r) && html`<button type="button" class="btn btn-ghost btn-sm" data-cancel>Annuler</button>`}</td></tr>`
       )}</tbody></table>${history.length > shown && html`<p class="more"><button type="button" class="btn btn-ghost" id="more">Afficher la suite (${history.length - shown})</button></p>`}`
     );
   }
+  /** Absences acceptées enregistrées en une fois avec celle-ci. */
+  const groupOf = (r) => (r.batch_id ? history.filter((x) => x.batch_id === r.batch_id && x.status === 'approved') : []);
+  // On n'annule pas seul sa propre absence, sauf avec celle de tout un groupe
+  const canCancel = (r) => r.status === 'approved' && (r.user_id !== me().id || groupOf(r).length > 1);
   const query = () => new URLSearchParams(Object.entries(filter).filter(([, v]) => v)).toString();
   async function loadPending() {
     pending = await api.get('/admin/requests/pending');
@@ -82,7 +86,7 @@ export async function render(root) {
 
   on(root, 'click', '[data-cancel]', async (e, button) => {
     const r = history.find((x) => x.id === Number(button.closest('[data-id]').dataset.id));
-    const group = r.batch_id ? history.filter((x) => x.batch_id === r.batch_id && x.status === 'approved') : [];
+    const group = groupOf(r);
     const what = html`<p>${typeOf(r.type).label}, ${period(r)}.</p>`;
     if (group.length > 1) {
       const d = openDialog({
@@ -100,6 +104,7 @@ export async function render(root) {
         const result = await api.post(`/admin/batches/${r.batch_id}/cancel`);
         d.close();
         toast(`Absence annulée pour ${result.cancelled} ${plural(result.cancelled, 'personne')}.`);
+        if (result.ownKept) toast("Votre propre absence a déjà commencé : un autre administrateur doit l'annuler.", 'info');
         if (result.warning) toast(result.warning, 'info');
         await reload();
       }));

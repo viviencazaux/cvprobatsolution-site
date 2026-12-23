@@ -40,6 +40,12 @@ export function counters(data, yearSelect) {
   </section>`;
 }
 
+/** Pour qui utilise encore l'adresse provisoire du serveur, une fois l'adresse définitive en service. */
+export const movedNote = () => {
+  const url = state.session?.moveTo;
+  return url && html`<div class="note note-info moved">${icon('info')}<div><p><strong>L'application a maintenant son adresse définitive : ${url.replace(/^https?:\/\//, '')}</strong><br>Utilisez-la à partir de maintenant et mettez-la dans vos favoris.</p></div><a class="btn btn-ghost btn-sm" href="${url}">Y aller</a></div>`;
+};
+
 /** Écran vide, avec le pingouin. */
 export const emptyState = (title, text, action = '') => html`<div class="empty"><img src="/img/pingouin.webp" width="232" height="344" alt=""><div><h3>${title}</h3>${text && html`<p>${text}</p>`}${action}</div></div>`;
 

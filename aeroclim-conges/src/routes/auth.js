@@ -3,16 +3,20 @@
 // Connexion, première connexion, mot de passe oublié.
 
 const express = require('express');
+const { setTimeout: sleep } = require('node:timers/promises');
 const passwords = require('../lib/passwords');
 const { createLimiter } = require('../lib/rate-limit');
 const { fail } = require('../lib/errors');
+const { isEmail, readText } = require('../lib/text');
 const { transaction } = require('../db');
 const { publicUser } = require('../context');
 const { renderMail } = require('../mail/templates');
 
 const MINUTE = 60_000;
 const LINK_TTL = { reset: 60 * MINUTE, activate: 48 * 60 * MINUTE };
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Durée minimale d'un refus de connexion : le temps de réponse ne révèle pas si le compte existe.
+const REFUSAL_MS = 600;
+const LINK_DEAD = "Ce lien n'est plus valable : il a déjà servi ou il a expiré. Demandez-en un nouveau.";
 
 /**
  * Adresse de l'application à mettre dans les liens envoyés par e-mail.
@@ -84,12 +88,12 @@ function authRoutes(ctx, sessions) {
   const { db, q } = ctx;
   const router = express.Router();
   const tooMany = 'Trop de tentatives. Réessayez dans 15 minutes.';
-  // Par personne et par adresse Internet : 8 essais. Par compte : 30 (attaque depuis plusieurs adresses).
-  // Par adresse Internet : 60, car toute l'entreprise partage la même.
+  // Erreurs admises en 15 minutes. Par personne et par adresse Internet : 8. Par compte : 30 (attaque depuis plusieurs adresses).
+  // Par adresse Internet : 200, car toute l'entreprise partage la même, y compris le jour où chacun se connecte pour la première fois.
   const perClient = createLimiter({ max: 8, windowMs: 15 * MINUTE, message: tooMany });
-  const perAccount = createLimiter({ max: 30, windowMs: 15 * MINUTE, message: tooMany });
-  const perAddress = createLimiter({ max: 60, windowMs: 15 * MINUTE, message: tooMany });
-  const linksPerAddress = createLimiter({ max: 20, windowMs: 15 * MINUTE, message: 'Trop de demandes. Réessayez dans 15 minutes.' });
+  const perAccount = createLimiter({ max: 30, windowMs: 15 * MINUTE, message: `${tooMany.slice(0, -1)}, ou passez par « Mot de passe oublié ».` });
+  const perAddress = createLimiter({ max: 200, windowMs: 15 * MINUTE, message: tooMany });
+  const linksPerAddress = createLimiter({ max: 150, windowMs: 15 * MINUTE, message: 'Trop de demandes. Réessayez dans 15 minutes.' });
   const linksPerLogin = createLimiter({ max: 4, windowMs: 15 * MINUTE, message: 'Un lien vient déjà d’être demandé plusieurs fois. Réessayez dans 15 minutes.' });
 
   /** Compte correspondant à un identifiant (prenom.nom) ou à une adresse e-mail. */
@@ -100,26 +104,29 @@ function authRoutes(ctx, sessions) {
     return matches.length === 1 ? matches[0] : null;
   }
 
-  router.post('/login', (req, res) => {
-    const login = String(req.body?.username || '').trim().toLowerCase().slice(0, 200);
+  router.post('/login', async (req, res) => {
+    const started = Date.now();
+    const login = readText(req.body?.username, 200).toLowerCase();
     const password = String(req.body?.password || '').slice(0, 200);
     const client = `${req.ip}|${login}`;
-    perClient.check(client);
-    perAccount.check(login);
-    perAddress.check(req.ip);
+    perClient.take(client);
+    perAccount.take(login);
+    perAddress.take(req.ip);
     const user = findAccount(login);
-    const ok = user?.active ? passwords.verify(password, user.password_hash) : passwords.verifyDummy(password);
+    const ok = user?.active ? await passwords.verify(password, user.password_hash) : await passwords.verifyDummy(password);
     if (!ok) {
-      perClient.hit(client);
-      perAccount.hit(login);
-      perAddress.hit(req.ip);
+      await sleep(Math.max(0, started + (ctx.config.refusalMs ?? REFUSAL_MS) - Date.now()));
       fail(401, 'Identifiant ou mot de passe incorrect.');
     }
     perClient.reset(client);
+    perAccount.giveBack(login);
+    perAddress.giveBack(req.ip);
     sessions.open(req, res, user.id, { remember: Boolean(req.body?.remember) });
-    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(user.id);
+    // Un mot de passe choisi avec d'anciennes règles reste valable, mais l'accueil conseille d'en changer
+    const weak = !user.must_change_password && passwords.isWeak(password, user) ? 1 : 0;
+    db.prepare("UPDATE users SET last_login_at = datetime('now'), weak_password = ? WHERE id = ?").run(weak, user.id);
     ctx.audit(user.id, 'login');
-    res.json({ user: publicUser(user) });
+    res.json({ user: publicUser(q.userById.get(user.id)) });
   });
 
   router.post('/logout', (req, res) => {
@@ -129,14 +136,12 @@ function authRoutes(ctx, sessions) {
 
   router.post('/password/request', (req, res) => {
     const purpose = req.body?.purpose === 'activate' ? 'activate' : 'reset';
-    const login = String(req.body?.login || '').trim().toLowerCase().slice(0, 200);
+    const login = readText(req.body?.login, 201).toLowerCase();
     if (!login) fail(400, purpose === 'activate' ? 'Indiquez votre adresse e-mail.' : 'Indiquez votre adresse e-mail ou votre identifiant.');
-    if (purpose === 'activate' && !EMAIL_RE.test(login)) fail(400, 'Adresse e-mail invalide.');
+    if (purpose === 'activate' && !isEmail(login)) fail(400, 'Adresse e-mail invalide.');
     if (!ctx.mailer?.enabled) fail(503, "L'envoi d'e-mails n'est pas encore configuré. Contactez l'administration AEROCLIM.");
-    linksPerAddress.check(req.ip);
-    linksPerLogin.check(login);
-    linksPerAddress.hit(req.ip);
-    linksPerLogin.hit(login);
+    linksPerLogin.take(login);
+    linksPerAddress.take(req.ip);
     const base = linkBase(ctx, req);
     let users = [];
     if (login.includes('@')) users = q.usersByEmail.all(login);
@@ -147,9 +152,9 @@ function authRoutes(ctx, sessions) {
   });
 
   function validToken(token) {
-    const row = token ? db.prepare('SELECT * FROM password_tokens WHERE token_hash = ?').get(passwords.sha256(token)) : null;
-    const user = row && !row.used_at && row.expires_at > Date.now() ? q.userById.get(row.user_id) : null;
-    if (!user?.active) fail(400, "Ce lien n'est plus valable : il a déjà servi ou il a expiré. Demandez-en un nouveau.");
+    const row = token ? db.prepare('SELECT * FROM password_tokens WHERE token_hash = ? AND used_at IS NULL').get(passwords.sha256(token)) : null;
+    const user = row && row.expires_at > Date.now() ? q.userById.get(row.user_id) : null;
+    if (!user?.active) fail(400, LINK_DEAD);
     return { row, user };
   }
 
@@ -158,13 +163,16 @@ function authRoutes(ctx, sessions) {
     res.json({ purpose: row.purpose, first_name: user.first_name, username: user.username });
   });
 
-  router.post('/password/reset', (req, res) => {
+  router.post('/password/reset', async (req, res) => {
     const { row, user } = validToken(req.body?.token);
     const password = String(req.body?.password || '');
     passwords.checkRules(password, user);
+    const hash = await passwords.hash(password);
     transaction(db, () => {
-      db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0, last_login_at = datetime('now') WHERE id = ?").run(passwords.hash(password), user.id);
-      db.prepare('UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(Date.now(), user.id);
+      // Pendant le calcul, le lien a pu servir ailleurs ou être annulé : il ne marche qu'une fois
+      if (!db.prepare('DELETE FROM password_tokens WHERE token_hash = ?').run(row.token_hash).changes) fail(400, LINK_DEAD);
+      db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0, weak_password = 0, last_login_at = datetime('now') WHERE id = ?").run(hash, user.id);
+      ctx.revokeLinks(user.id);
       sessions.closeAll(user.id);
     });
     ctx.audit(user.id, row.purpose === 'activate' ? 'account_activated' : 'password_reset_by_link');
@@ -175,4 +183,4 @@ function authRoutes(ctx, sessions) {
   return router;
 }
 
-module.exports = { authRoutes, sendPasswordLink, linkBase, EMAIL_RE };
+module.exports = { authRoutes, sendPasswordLink, linkBase };

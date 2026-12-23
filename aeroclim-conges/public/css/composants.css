@@ -91,6 +91,7 @@
 .note > .ico { margin-top: 1px; }
 .note > div { flex: 1; min-width: 0; display: grid; gap: 8px; }
 .note .btn { align-self: center; }
+.moved { margin-bottom: 18px; }
 .note-warning { background: var(--jaune-pale); color: #4f4600; }
 .note-error { background: var(--rouge-pale); color: #7d1615; }
 .note-ok { background: var(--vert-pale); color: #11542d; }

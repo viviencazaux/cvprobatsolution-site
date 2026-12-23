@@ -3,7 +3,7 @@
 import { $, $$, html, mount, on } from '../core/dom.js';
 import { api, download } from '../core/api.js';
 import { icon } from '../core/icons.js';
-import { addMonths, capitalize, dateOfStamp, num, plural, today } from '../core/format.js';
+import { addMonths, capitalize, dateOfStamp, dateShort, num, plural, today } from '../core/format.js';
 import { state } from '../core/state.js';
 import { alertBox, askConfirm, busy, toast } from '../core/ui.js';
 
@@ -36,7 +36,7 @@ export async function render(root) {
   state.payrollMonth ||= today().slice(0, 7);
   let data;
   let columns;
-  const dirty = new Set();
+  const dirty = new Map(); // salarié → cases modifiées, pas encore enregistrées
   let timer = null;
   let running = Promise.resolve();
   let lastSaved = null;
@@ -44,6 +44,7 @@ export async function render(root) {
 
   const rowOf = (el) => el.closest('tr[data-id]');
   const closed = () => data.status === 'closed';
+  const leaving = (u) => u.departure_date && u.departure_date <= data.to && `Quitte l'entreprise le ${dateShort(u.departure_date)}`;
 
   // ---------- Affichage ----------
   function draw() {
@@ -66,14 +67,16 @@ export async function render(root) {
             ${closed() ? html`<span class="tag tag-approved">${icon('lock')}Clôturé par ${data.closed_by || '?'} le ${dateOfStamp(data.closed_at)}</span>` : html`<span class="tag tag-pending">${icon('edit')}Saisie en cours</span><span class="save-state" id="save-state" aria-live="polite"></span>`}
             <span class="spacer"></span><span class="muted small">${data.workingDays} jours ouvrés dans le mois</span></div>
           ${closed()
-            ? alertBox('ok', html`<p>La saisie est figée. Téléchargez l'Excel pour l'envoyer en paie ; pour corriger, rouvrez le mois.</p>`)
+            ? outdated > 0
+              ? alertBox('warning', html`<p><strong>Des congés ont changé depuis la clôture (${outdated} ${plural(outdated, 'ligne')}).</strong> Pour en tenir compte, rouvrez le mois et reprenez les congés acceptés.</p>`)
+              : alertBox('ok', html`<p>La saisie est figée. Téléchargez l'Excel pour l'envoyer en paie ; pour corriger, rouvrez le mois.</p>`)
             : html`<p class="muted small payroll-help">Les repas et les absences viennent des congés acceptés. <span class="proposed">En gris</span> : valeurs proposées, pas encore modifiées. Tout ce que vous saisissez est enregistré automatiquement.</p>`}
           ${!closed() && outdated > 0 && alertBox('warning', html`<p><strong>${outdated} ${plural(outdated, 'ligne ne correspond', 'lignes ne correspondent')} plus aux congés acceptés</strong> depuis la saisie. <button type="button" class="btn btn-ghost btn-sm" id="sync">Reprendre les congés acceptés</button></p>`)}
           <div class="pay-scroll"><table class="pay">
             <colgroup><col class="c-name">${columns.map((c) => html`<col class="${c.text ? (c.wide ? 'c-wide' : 'c-text') : c.money ? 'c-money' : 'c-num'}">`)}</colgroup>
             <thead><tr class="pay-groups"><th></th>${groups.filter((x) => x.n).map((x) => html`<th colspan="${x.n}" class="g-${x.g}">${x.label}</th>`)}</tr>
               <tr><th scope="col">Salarié</th>${columns.map((c) => html`<th scope="col" class="g-${c.group}" title="${c.label}${c.key === 'abs_cp' ? ` (${cpHint})` : ''}">${c.short}</th>`)}</tr></thead>
-            <tbody>${data.rows.map((r) => html`<tr data-id="${r.user.id}" class="${!r.saved && 'is-proposed'}"><th scope="row"><strong>${r.user.last_name}</strong> ${r.user.first_name}${r.differs && !closed() && html` <button type="button" class="btn-icon differs" data-sync title="Les congés acceptés ont changé : cliquer pour les reprendre" aria-label="Reprendre les congés acceptés">${icon('refresh')}</button>`}</th>${columns.map((c) => input(r, c))}</tr>`)}</tbody>
+            <tbody>${data.rows.map((r) => html`<tr data-id="${r.user.id}" class="${!r.saved && 'is-proposed'}"><th scope="row"><strong>${r.user.last_name}</strong> ${r.user.first_name}${leaving(r.user) && html` <span class="leaves" title="${leaving(r.user)}">sortie</span>`}${r.differs && (closed() ? html` <span class="differs" title="Les congés acceptés ont changé depuis la clôture">${icon('warning')}</span>` : html` <button type="button" class="btn-icon differs" data-sync title="Les congés acceptés ont changé : cliquer pour les reprendre" aria-label="Reprendre les congés acceptés">${icon('refresh')}</button>`)}</th>${columns.map((c) => input(r, c))}</tr>`)}</tbody>
             <tfoot><tr><th scope="row">Total</th>${columns.map((c) => html`<td data-total="${c.key}"></td>`)}</tr></tfoot>
           </table></div>
         </section>`
@@ -98,7 +101,31 @@ export async function render(root) {
   }
 
   // ---------- Enregistrement automatique ----------
-  const collect = (tr) => ({ user_id: Number(tr.dataset.id), ...Object.fromEntries($$('[data-f]', tr).map((i) => [i.dataset.f, i.value])) });
+  // Seules les cases modifiées partent : quelqu'un d'autre peut remplir les autres en même temps.
+  const line = (id) => $(`tr[data-id="${id}"]`, root);
+  const cell = (id, field) => $(`[data-f="${field}"]`, line(id));
+  function mark(id, field) {
+    if (!dirty.has(id)) dirty.set(id, new Set());
+    dirty.get(id).add(field);
+  }
+  /** Affiche les lignes telles qu'enregistrées, sans toucher à ce qui est en cours de saisie. */
+  function showSaved(entries) {
+    for (const entry of entries) {
+      const row = data.rows.find((r) => r.user.id === entry.user_id);
+      const tr = line(entry.user_id);
+      if (!row || !tr) continue;
+      Object.assign(row, { entry, saved: true });
+      tr.classList.remove('is-proposed');
+      for (const c of columns) {
+        const input = cell(entry.user_id, c.key);
+        if (dirty.get(entry.user_id)?.has(c.key) || input === document.activeElement) continue;
+        input.value = c.text ? entry[c.key] || '' : show(entry[c.key]);
+        if (c.text) input.title = input.value;
+        else input.classList.toggle('has', Number(entry[c.key]) > 0);
+      }
+    }
+    drawTotals();
+  }
   function schedule(ms) {
     clearTimeout(timer);
     timer = setTimeout(() => flush().catch(() => {}), ms);
@@ -108,10 +135,8 @@ export async function render(root) {
     clearTimeout(timer);
     running = running.catch(() => {}).then(async () => {
       if (!dirty.size) return;
-      const ids = [...dirty];
-      const rows = ids.map((id) => $(`tr[data-id="${id}"]`, root)).filter(Boolean);
-      const wrong = rows.flatMap((tr) => $$('.is-invalid', tr));
-      if (wrong.length) {
+      const sending = [...dirty].map(([id, fields]) => ({ id, fields: [...fields] }));
+      if (sending.some(({ id }) => $('.is-invalid', line(id)))) {
         failed = 'corrigez la case en rouge.';
         drawState();
         throw new Error('Une case contient une valeur incorrecte (en rouge).');
@@ -119,12 +144,14 @@ export async function render(root) {
       dirty.clear();
       drawStateSoon();
       try {
-        await api.put(`/admin/payroll/${data.month}`, { partial: true, entries: rows.map(collect) });
+        const { entries } = await api.put(`/admin/payroll/${data.month}`, {
+          entries: sending.map(({ id, fields }) => ({ user_id: id, ...Object.fromEntries(fields.map((f) => [f, cell(id, f).value])) })),
+        });
         failed = '';
         lastSaved = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-        rows.forEach((tr) => tr.classList.remove('is-proposed'));
+        showSaved(entries);
       } catch (err) {
-        ids.forEach((id) => dirty.add(id));
+        sending.forEach(({ id, fields }) => fields.forEach((f) => mark(id, f)));
         failed = err.message;
         if (err.status === 0) schedule(6000);
         throw err;
@@ -148,7 +175,7 @@ export async function render(root) {
       input.classList.toggle('has', ok && v > 0);
       drawTotals();
     } else input.title = input.value;
-    dirty.add(Number(tr.dataset.id));
+    mark(Number(tr.dataset.id), input.dataset.f);
     failed = '';
     drawState();
     schedule(900);
@@ -187,10 +214,10 @@ export async function render(root) {
       input.value = c.text ? r.computed.details : show(r.computed.byType[c.key.slice(4)]);
       if (c.text) input.title = input.value;
       else input.classList.toggle('has', parse(input.value) > 0);
+      mark(r.user.id, c.key);
     }
     r.differs = false;
     $('[data-sync]', tr)?.remove();
-    dirty.add(r.user.id);
   }
   async function afterSync() {
     drawTotals();
@@ -206,7 +233,7 @@ export async function render(root) {
     afterSync();
   });
   on(root, 'click', '#sync', (e, b) => {
-    data.rows.filter((r) => r.differs).forEach((r) => sync($(`tr[data-id="${r.user.id}"]`, root)));
+    data.rows.filter((r) => r.differs).forEach((r) => sync(line(r.user.id)));
     b.closest('.note').remove();
     afterSync();
   });
