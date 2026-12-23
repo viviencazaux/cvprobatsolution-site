@@ -69,6 +69,45 @@ function announceRequest(ctx, user, request, primary, backup) {
   });
 }
 
+/**
+ * Demandes en attente adressées à quelqu'un qui ne valide plus les congés (retiré des valideurs, parti, redevenu salarié) :
+ * elles passent aux valideurs habituels. Le nouveau valideur prioritaire est prévenu, en un seul message.
+ */
+function reassignPending(ctx, { quiet = false } = {}) {
+  const { db, q, notify, validatorsFor, fullName } = ctx;
+  const update = db.prepare('UPDATE leave_requests SET validator_id = ?, backup_validator_id = ? WHERE id = ?');
+  const pending = db
+    .prepare(
+      `SELECT r.*, u.first_name, u.last_name FROM leave_requests r JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'pending' AND r.validator_id IS NOT NULL AND u.active = 1 ORDER BY r.start_date, r.id`
+    )
+    .all();
+  const received = {}; // nouveau valideur prioritaire → demandes qui lui reviennent
+  for (const r of pending) {
+    const possible = validatorsFor({ id: r.user_id });
+    const still = (id) => possible.find((a) => a.id === id);
+    if (!possible.length || (still(r.validator_id) && (!r.backup_validator_id || still(r.backup_validator_id)))) continue;
+    const primary = still(r.validator_id) || possible[0];
+    const kept = still(r.backup_validator_id);
+    // Le second valideur choisi reste second, sauf s'il devient prioritaire ; sans second au départ, on n'en ajoute pas
+    const backup = !r.backup_validator_id ? null : kept && kept !== primary ? kept : possible.find((a) => a !== primary);
+    update.run(primary.id, backup?.id || null, r.id);
+    if (primary.id !== r.validator_id) (received[primary.id] ||= []).push(r);
+  }
+  if (quiet) return;
+  for (const [id, list] of Object.entries(received)) {
+    const one = list.length === 1;
+    const heading = one ? `Demande de ${fullName(list[0])} à valider` : `${list.length} demandes à valider`;
+    const why = `${one ? 'Elle vous revient' : 'Elles vous reviennent'} : la personne choisie au départ ne valide plus les congés.`;
+    notify(q.userById.get(Number(id)), {
+      message: one ? `${fullName(list[0])} demande : ${describeRequest(list[0])}. ${why}` : `${heading}. ${why}`,
+      link: '#/admin/demandes',
+      subject: heading,
+      mail: { title: heading, paragraphs: [why], rows: list.slice(0, 30).map((r) => [fullName(r), describeRequest(r)]), buttonLabel: one ? 'Répondre à la demande' : 'Répondre aux demandes' },
+    });
+  }
+}
+
 /** Une absence acceptée et déjà commencée ne s'annule plus soi-même : l'administration doit le faire. */
 const canCancelOwn = (r) => r.status === 'pending' || (r.status === 'approved' && r.start_date > cal.todayStr());
 
@@ -104,18 +143,18 @@ function cancelOwnRequest(ctx, user, r) {
 }
 
 function requestRoutes(ctx) {
-  const { db, q, audit, validatorsFor, fullName } = ctx;
+  const { db, q, audit, validatorsFor, defaultValidators, fullName } = ctx;
   const router = express.Router();
   // Chaque demande envoie trois e-mails : au-delà de ce nombre, ce n'est plus un usage normal
   const perPerson = createLimiter({ max: 30, windowMs: 60 * 60_000, message: "Vous avez envoyé beaucoup de demandes en peu de temps. Réessayez dans une heure, ou voyez avec l'administration." });
   router.use(['/requests', '/validators', '/planning'], requireAuth, requireActivated);
 
   router.get('/validators', (req, res) => {
-    const list = validatorsFor(req.user);
+    const { primary, backup } = defaultValidators(req.user);
     res.json({
-      validators: list.map((a) => ({ id: a.id, name: fullName(a) })),
-      defaultPrimary: list[0]?.id || null,
-      defaultBackup: list[1]?.id || null,
+      validators: validatorsFor(req.user).map((a) => ({ id: a.id, name: fullName(a) })),
+      defaultPrimary: primary?.id || null,
+      defaultBackup: backup?.id || null,
     });
   });
 
@@ -130,7 +169,7 @@ function requestRoutes(ctx) {
     if (body?.backup_validator_id) {
       backup = byId(body.backup_validator_id);
       if (!backup) fail(400, 'Second valideur invalide.');
-    } else if (body?.backup_validator_id === undefined) {
+    } else if (body?.backup_validator_id === undefined && defaultValidators(user).backup) {
       backup = list.find((a) => a.id !== primary.id) || null;
     }
     if (backup?.id === primary.id) fail(400, 'Choisissez deux valideurs différents.');
@@ -199,4 +238,4 @@ function requestRoutes(ctx) {
   return router;
 }
 
-module.exports = { requestRoutes, mailRows, announceRequest, cancelOwnRequest, canCancelOwn };
+module.exports = { requestRoutes, mailRows, announceRequest, reassignPending, cancelOwnRequest, canCancelOwn };

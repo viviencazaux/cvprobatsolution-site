@@ -9,7 +9,7 @@ export function openAbsenceDialog({ employees, selected = [], onDone }) {
   const d = openDialog({ title: 'Saisir une absence', kind: 'modal', wide: true, body: html`<div id="absence-form"></div>` });
   mountAbsenceForm($('#absence-form', d), {
     mode: 'admin',
-    employees: employees.filter((u) => u.active),
+    employees: employees.filter((u) => u.active && (u.on_planning || selected.includes(u.id))),
     selected,
     async onDone(result) {
       d.close();

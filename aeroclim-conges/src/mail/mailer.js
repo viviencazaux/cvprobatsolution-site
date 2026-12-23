@@ -40,6 +40,22 @@ function settingsFromDb(db) {
   return { host: s.host, port: Number(s.port || 587), secure: s.secure === 'true', user: s.user || '', password: s.password || '', from: s.from || '' };
 }
 
+/** Sans son mot de passe, une boîte ne sert à rien : aucun message ne part tant qu'il n'est pas saisi. */
+const isComplete = (s) => Boolean(s && (!s.user || s.password));
+
+function writeSettings(db, s) {
+  const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  for (const k of KEYS) upsert.run(`smtp_${k}`, String(s[k] ?? ''));
+}
+
+/** Fixe l'adresse Gmail qui envoie les messages. Si elle est déjà en place, son mot de passe est gardé ; sinon, il reste à saisir. */
+function presetGmail(db, address, env = process.env) {
+  if (!isGmailAddress(address)) throw new Error(`« ${address} » n'est pas une adresse Gmail.`);
+  const current = settingsFromDb(db) || settingsFromEnv(env);
+  if (current?.user.toLowerCase() === address.toLowerCase()) return;
+  writeSettings(db, normalizeSettings({ user: address }));
+}
+
 /** Nature de l'erreur : 'auth' (identifiants), 'recipient' (adresse refusée), 'network' (serveur injoignable), 'other'. */
 function classifyError(err) {
   const msg = String(err?.message || err);
@@ -81,7 +97,7 @@ function createMailer({ env = process.env, db = null, createTransport = nodemail
     settings = fromDb || settingsFromEnv(env);
     source = settings ? (fromDb ? 'app' : 'env') : null;
     if (settings) settings = normalizeSettings(settings);
-    transport = settings
+    transport = isComplete(settings)
       ? createTransport({
           host: settings.host,
           port: settings.port,
@@ -128,9 +144,7 @@ function createMailer({ env = process.env, db = null, createTransport = nodemail
     /** Enregistre de nouveaux paramètres en base (mot de passe vide = inchangé). */
     saveSettings(input) {
       const current = settingsFromDb(db) || {};
-      const next = normalizeSettings({ ...current, ...input, password: input.password || settings?.password || '' });
-      const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
-      for (const k of KEYS) upsert.run(`smtp_${k}`, String(next[k] ?? ''));
+      writeSettings(db, normalizeSettings({ ...current, ...input, password: input.password || settings?.password || '' }));
       load();
     },
     clearSettings() {
@@ -148,4 +162,4 @@ function createMailer({ env = process.env, db = null, createTransport = nodemail
   };
 }
 
-module.exports = { createMailer, explainError, classifyError, normalizeSettings };
+module.exports = { createMailer, presetGmail, explainError, classifyError, normalizeSettings };

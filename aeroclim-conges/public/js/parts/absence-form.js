@@ -4,10 +4,10 @@ import { $, $$, debounce, html, mount } from '../core/dom.js';
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
 import { fold, num, period, plural, unitName } from '../core/format.js';
-import { enabledTypes, typeOf } from '../core/state.js';
+import { enabledTypes, me, typeOf } from '../core/state.js';
 import { alertBox, busy } from '../core/ui.js';
 import { clearCalendarCache, createCalendar } from './calendar.js';
-import { people as nameList } from './bits.js';
+import { keepDistinct, people as nameList } from './bits.js';
 
 /**
  * @param {HTMLElement} root
@@ -20,6 +20,7 @@ import { people as nameList } from './bits.js';
 export async function mountAbsenceForm(root, { mode, employees = [], selected = [], onDone }) {
   const admin = mode === 'admin';
   const validators = admin ? null : await api.get('/validators');
+  const choice = validators?.validators.length > 1;
   const chosen = new Set(selected);
   const option = (a, id) => html`<option value="${a.id}" ${a.id === id && html`selected`}>${a.name}</option>`;
 
@@ -56,11 +57,12 @@ export async function mountAbsenceForm(root, { mode, employees = [], selected = 
         ${!admin &&
         html`<fieldset class="block"><legend>Qui doit valider ?</legend>
           <div class="validators">
-            <div class="field"><label for="validator_id">Valideur prioritaire</label><select id="validator_id" name="validator_id">${validators.validators.map((v) => option(v, validators.defaultPrimary))}</select></div>
-            <div class="field"><label for="backup_validator_id">Second valideur</label><select id="backup_validator_id" name="backup_validator_id"><option value="">Personne d'autre</option>${validators.validators.map((v) => option(v, validators.defaultBackup))}</select></div>
+            <div class="field"><label for="validator_id">${choice ? 'Valideur prioritaire' : 'Valideur'}</label><select id="validator_id" name="validator_id">${validators.validators.map((v) => option(v, validators.defaultPrimary))}</select></div>
+            <div class="field" ${!choice && html`hidden`}><label for="backup_validator_id">Second valideur</label><select id="backup_validator_id" name="backup_validator_id"><option value="">Personne d'autre</option>${validators.validators.map((v) => option(v, validators.defaultBackup))}</select></div>
           </div>
-          <p class="field-help">Les deux personnes sont prévenues. La seconde peut répondre si la première est absente.</p>
+          <p class="field-help">${choice ? 'Les deux personnes sont prévenues. La seconde peut répondre si la première est absente.' : 'Cette personne est prévenue de votre demande.'}</p>
         </fieldset>`}
+        ${!admin && !me().on_planning && html`<p class="field-help">Votre compte n'est affiché ni dans le planning ni dans la paie : cette absence n'y apparaîtra pas.</p>`}
         <div id="f-error" aria-live="polite"></div>
         <button type="submit" class="btn btn-primary btn-lg" id="f-submit" disabled>${admin ? "Enregistrer l'absence" : 'Envoyer ma demande'}</button>
         ${admin && html`<p class="muted small">L'absence est acceptée d'office et la personne est prévenue.</p>`}
@@ -162,15 +164,10 @@ export async function mountAbsenceForm(root, { mode, employees = [], selected = 
     $('.picker-list input:checked', form)?.closest('label').scrollIntoView({ block: 'nearest' });
   }
 
-  // ---------- Valideurs : jamais deux fois la même personne ----------
-  function syncValidators() {
-    const { validator_id: a, backup_validator_id: b } = form;
-    [...b.options].forEach((o) => (o.disabled = Boolean(o.value) && o.value === a.value));
-    if (b.value === a.value) b.value = [...b.options].find((o) => o.value && !o.disabled)?.value || '';
-  }
   if (!admin) {
-    form.validator_id.addEventListener('change', syncValidators);
-    syncValidators();
+    const distinct = () => keepDistinct(form.validator_id, form.backup_validator_id);
+    form.validator_id.addEventListener('change', distinct);
+    distinct();
   }
 
   // ---------- Récapitulatif ----------

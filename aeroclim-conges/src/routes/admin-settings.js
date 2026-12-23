@@ -15,6 +15,8 @@ const { renderMail } = require('../mail/templates');
 const { CREDENTIALS_FILE } = require('../seed');
 const { describeRequest } = require('../lib/format');
 const { monthLabel } = require('../payroll');
+const { transaction } = require('../db');
+const { reassignPending } = require('./requests');
 
 const AUDIT_LABELS = {
   login: 'Connexion',
@@ -40,6 +42,7 @@ const AUDIT_LABELS = {
   payroll_reopened: 'Paie rouverte',
   payroll_exported: 'Export Excel de la paie',
   settings_updated: 'Paramètres modifiés',
+  settings_delivered: 'Réglages livrés avec la mise à jour',
   mail_settings_updated: "Boîte d'envoi réglée",
   mail_settings_cleared: "Boîte d'envoi effacée",
   mail_test_sent: 'E-mail de test envoyé',
@@ -52,17 +55,21 @@ const AUDIT_LABELS = {
   balance_adjustment_deleted: 'Correction de solde supprimée (ancienne version)',
 };
 
+const DELIVERED = { requested_access_only: 'administrateur retiré des valideurs, du planning et de la paie', requested_validators: 'valideurs par défaut', requested_mailbox: "adresse d'envoi" };
+
 function adminSettingsRoutes(ctx) {
   const { db, q, mailer, queue, settings, audit, config, fullName } = ctx;
   const router = express.Router();
   const credentialsFile = config.dataDir ? path.join(config.dataDir, CREDENTIALS_FILE) : null;
 
   function currentSettings() {
-    const [first, second] = ctx.validatorsFor({ id: 0 });
+    const { primary, backup: second } = ctx.defaultValidators({ id: 0 });
+    // Ceux qui valident d'abord, dans l'ordre proposé aux salariés
+    const admins = q.admins.all().sort((a, b) => b.can_validate - a.can_validate || (b.id === primary?.id) - (a.id === primary?.id) || (b.id === second?.id) - (a.id === second?.id));
     return {
-      admins: q.admins.all().map((a) => ({ id: a.id, name: fullName(a), email: a.email })),
-      defaultValidator: first?.id || null,
-      defaultBackup: settings.get('default_validator_id') && !settings.get('default_backup_validator_id') ? null : second?.id || null,
+      admins: admins.map((a) => ({ id: a.id, name: fullName(a), email: a.email, canValidate: Boolean(a.can_validate) })),
+      defaultValidator: primary?.id || null,
+      defaultBackup: second?.id || null,
       appUrl: ctx.appUrl(),
       address: ctx.address.describe(),
       ...leaveTypes.leaveSettings(db),
@@ -72,21 +79,30 @@ function adminSettingsRoutes(ctx) {
 
   router.get('/settings', (_req, res) => res.json(currentSettings()));
 
+  /** Qui valide les demandes (validators), et qui est présélectionné pour les salariés (defaultValidator, defaultBackup). */
+  function saveValidators(body) {
+    const current = currentSettings();
+    const chosen = Array.isArray(body.validators) ? body.validators.map(Number) : current.admins.filter((a) => a.canValidate).map((a) => a.id);
+    const validators = current.admins.map((a) => a.id).filter((id) => chosen.includes(id));
+    if (!validators.length) fail(400, 'Gardez au moins une personne pour valider les demandes.');
+    const primary = Number(body.defaultValidator ?? current.defaultValidator) || null;
+    const second = Number(body.defaultBackup ?? current.defaultBackup) || null;
+    if (!validators.includes(primary)) fail(400, 'Le valideur prioritaire doit être une personne qui valide les demandes.');
+    if (second && !validators.includes(second)) fail(400, 'Le second valideur doit être une personne qui valide les demandes.');
+    if (primary === second) fail(400, 'Choisissez deux valideurs différents.');
+    transaction(db, () => {
+      for (const a of current.admins) db.prepare('UPDATE users SET can_validate = ? WHERE id = ?').run(validators.includes(a.id) ? 1 : 0, a.id);
+      settings.set('default_validator_id', primary);
+      settings.set('default_backup_validator_id', second || '');
+      reassignPending(ctx);
+    });
+  }
+
   // Seuls les champs reçus sont modifiés
   router.put('/settings', (req, res) => {
     const body = req.body || {};
     const has = (k) => body[k] !== undefined;
-    if (has('defaultValidator') || has('defaultBackup')) {
-      const current = currentSettings();
-      const primary = Number(has('defaultValidator') ? body.defaultValidator : current.defaultValidator) || null;
-      const second = Number(has('defaultBackup') ? body.defaultBackup : current.defaultBackup) || null;
-      const isAdmin = (id) => q.admins.all().some((a) => a.id === id);
-      if (!primary || !isAdmin(primary)) fail(400, 'Le valideur prioritaire doit être un administrateur actif.');
-      if (second && !isAdmin(second)) fail(400, 'Le second valideur doit être un administrateur actif.');
-      if (primary === second) fail(400, 'Choisissez deux valideurs différents.');
-      settings.set('default_validator_id', primary);
-      settings.set('default_backup_validator_id', second || '');
-    }
+    if (has('validators') || has('defaultValidator') || has('defaultBackup')) saveValidators(body);
     if (has('appUrl')) {
       if (ctx.address.describe().fixed) fail(400, "Cette adresse est fixée par l'installation du serveur.");
       const url = readText(body.appUrl, 300).replace(/\/+$/, '');
@@ -108,9 +124,9 @@ function adminSettingsRoutes(ctx) {
   router.post('/address/check', async (_req, res) => res.json({ ready: await ctx.address.check(), address: ctx.address.describe() }));
 
   // ---------- Boîte d'envoi ----------
-  const mailState = () => ({ enabled: Boolean(mailer?.enabled), source: mailer?.source || null, settings: mailer?.publicSettings?.() || null, stats: queue?.stats() || null });
+  const mailbox = () => ({ enabled: Boolean(mailer?.enabled), source: mailer?.source || null, settings: mailer?.publicSettings?.() || null, stats: queue?.stats() || null });
 
-  router.get('/mail-settings', (_req, res) => res.json(mailState()));
+  router.get('/mail-settings', (_req, res) => res.json(mailbox()));
 
   router.put('/mail-settings', (req, res) => {
     const s = normalizeSettings({
@@ -129,13 +145,13 @@ function adminSettingsRoutes(ctx) {
     mailer.saveSettings(s);
     queue?.resume();
     audit(req.user.id, 'mail_settings_updated', { host: s.host, port: s.port, user: s.user });
-    res.json(mailState());
+    res.json(mailbox());
   });
 
   router.delete('/mail-settings', (req, res) => {
     mailer.clearSettings();
     audit(req.user.id, 'mail_settings_cleared');
-    res.json(mailState());
+    res.json(mailbox());
   });
 
   // Envoi immédiat, pour afficher tout de suite le résultat ou la cause de l'échec
@@ -143,7 +159,9 @@ function adminSettingsRoutes(ctx) {
     const to = readText(req.body?.to || req.user.email, 201);
     if (!to) fail(400, 'Indiquez une adresse de destination pour le test.');
     if (!isEmail(to)) fail(400, 'Adresse de destination invalide.');
-    if (!mailer?.enabled) fail(400, "L'envoi d'e-mails n'est pas encore configuré : remplissez les paramètres et enregistrez-les d'abord.");
+    if (!mailer?.enabled) {
+      fail(400, ctx.mailState().address ? "Il manque le mot de passe de la boîte d'envoi : saisissez-le et enregistrez, puis refaites le test." : "L'envoi d'e-mails n'est pas encore configuré : remplissez les paramètres et enregistrez-les d'abord.");
+    }
     const { text, html } = renderMail({
       title: "L'envoi d'e-mails fonctionne",
       firstName: '',
@@ -172,11 +190,11 @@ function adminSettingsRoutes(ctx) {
       https: req.secure,
       appUrl: ctx.appUrl(),
       address: ctx.address.describe(),
-      mail: { enabled: Boolean(mailer?.enabled), ...queue.stats() },
+      mail: ctx.mailState(),
       users: {
-        active: count('SELECT COUNT(*) AS n FROM users WHERE active = 1'),
-        withEmail: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND email IS NOT NULL AND email != ''"),
-        connected: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND must_change_password = 0'),
+        active: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND on_planning = 1'),
+        withEmail: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND on_planning = 1 AND email IS NOT NULL AND email != ''"),
+        connected: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND on_planning = 1 AND must_change_password = 0'),
       },
       backups: {
         count: backups.length,
@@ -219,6 +237,7 @@ function adminSettingsRoutes(ctx) {
     if (action === 'requests_exported') return String(details.year);
     if (action === 'admin_created_cli') return details.username;
     if (action === 'address_ready') return details.url;
+    if (action === 'settings_delivered') return DELIVERED[Object.keys(details)[0].split(':')[0]] || null;
     return null;
   }
 

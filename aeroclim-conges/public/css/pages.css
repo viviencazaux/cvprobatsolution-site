@@ -321,7 +321,10 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 .person small { display: block; }
 .person:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .employees td { padding-block: 7px; }
+.outside { display: grid; gap: 6px; margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--ligne); }
+.outside h2 { font-size: 17px; }
 .mail-cell { position: relative; display: block; min-width: 250px; }
+.employees th:first-child { width: 26%; }
 .employees th:nth-child(2) { width: 34%; }
 .mail-cell input { min-height: 38px !important; padding-right: 34px !important; }
 .mail-cell .is-missing { border-style: dashed; }

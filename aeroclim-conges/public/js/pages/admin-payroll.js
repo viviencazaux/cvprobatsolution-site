@@ -257,7 +257,7 @@ export async function render(root) {
     const untouched = $$('tr.is-proposed', root).length;
     const ok = await askConfirm({
       title: `Clôturer la paie de ${data.label} ?`,
-      body: html`<p>La saisie sera figée et les autres administrateurs seront prévenus que l'Excel est prêt. Vous pourrez rouvrir le mois si besoin.</p>${untouched > 0 && html`<p class="muted">${untouched} ${plural(untouched, 'ligne n’a pas été modifiée : ses valeurs proposées seront gardées', 'lignes n’ont pas été modifiées : leurs valeurs proposées seront gardées')} telles quelles.</p>`}`,
+      body: html`<p>La saisie sera figée, et les autres personnes qui valident les congés seront prévenues que l'Excel est prêt. Vous pourrez rouvrir le mois si besoin.</p>${untouched > 0 && html`<p class="muted">${untouched} ${plural(untouched, 'ligne n’a pas été modifiée : ses valeurs proposées seront gardées', 'lignes n’ont pas été modifiées : leurs valeurs proposées seront gardées')} telles quelles.</p>`}`,
       confirmLabel: 'Clôturer le mois',
     });
     if (!ok) return;

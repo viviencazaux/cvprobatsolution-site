@@ -11,6 +11,8 @@ const { createMailer } = require('./src/mail/mailer');
 const { createMailQueue } = require('./src/mail/queue');
 const { loadEmployees } = require('./src/employees-file');
 const { seedIfEmpty, applyDefaultValidators } = require('./src/seed');
+const { deliverSettings } = require('./src/requested-settings');
+const { reassignPending } = require('./src/routes/requests');
 const { dailyBackup } = require('./src/backup');
 const { closeDepartedAccounts } = require('./src/departures');
 
@@ -24,13 +26,15 @@ try {
 } catch (err) {
   console.error(`Liste des salariés non lue : ${err.message}`);
 }
+deliverSettings(db, config.dataDir);
 
 const mailer = createMailer({ db });
 const queue = createMailQueue({ db, mailer, log: console.log });
 const app = createApp({ db, mailer, queue, config });
+const { ctx } = app.locals;
 
-/** Entretien, au démarrage puis chaque heure : sauvegarde du jour et comptes des salariés partis. */
-function upkeep() {
+/** Entretien, au démarrage puis chaque heure : sauvegarde du jour, comptes des salariés partis, demandes adressées à un ancien valideur. */
+function upkeep({ starting = false } = {}) {
   const attempt = (what, fn) => {
     try {
       return fn();
@@ -41,6 +45,8 @@ function upkeep() {
   };
   attempt('Sauvegarde', () => dailyBackup(db, config.dataDir, console.log));
   for (const u of attempt('Fermeture des comptes', () => closeDepartedAccounts(db))) console.log(`Compte fermé à la date de sortie : ${u.username}`);
+  // Sans message au démarrage : après une mise à jour, les autres valideurs ont déjà ces demandes dans « À valider »
+  attempt('Reprise des demandes en attente', () => reassignPending(ctx, { quiet: starting }));
 }
 
 const url = `http://localhost:${config.port}`;
@@ -53,10 +59,11 @@ const server = app.listen(config.port, (err) => {
   if (err) return onListenError(err);
   console.log(`AEROCLIM Congés ${config.version} démarré sur ${url}`);
   console.log(`Base de données : ${config.dbFile}`);
-  console.log(`E-mails : ${mailer.enabled ? `envoyés par ${mailer.publicSettings().user || mailer.publicSettings().host}` : "désactivés, à configurer dans l'application (onglet Paramètres)"}`);
+  const mailbox = mailer.publicSettings()?.user || mailer.publicSettings()?.host;
+  console.log(`E-mails : ${mailer.enabled ? `envoyés par ${mailbox}` : mailbox ? `il manque le mot de passe de ${mailbox}, à saisir dans l'application (onglet Paramètres)` : "désactivés, à configurer dans l'application (onglet Paramètres)"}`);
   queue.start();
-  app.locals.ctx.address.start();
-  upkeep();
+  ctx.address.start();
+  upkeep({ starting: true });
   setInterval(upkeep, 60 * 60 * 1000).unref();
   openBrowser();
   server.on('error', (e) => console.error(e)); // une fois ouverte, une erreur passagère du réseau n'arrête pas l'application

@@ -22,7 +22,7 @@ const DECISIONS = {
 };
 
 function adminRequestRoutes(ctx) {
-  const { db, q, notify, audit, validatorsFor, requestValidators, fullName } = ctx;
+  const { db, q, notify, audit, defaultValidators, requestValidators, fullName } = ctx;
   const router = express.Router();
 
   router.get('/requests/pending', (req, res) => res.json(listPending(ctx, req.user)));
@@ -143,7 +143,7 @@ function adminRequestRoutes(ctx) {
     if (!people.length) fail(404, 'Salarié introuvable.');
     if (people.length === 1 && people[0].id === req.user.id) fail(403, 'Pour vous-même, passez par « Nouvelle demande » : un autre administrateur doit la valider.');
     const batchId = people.length > 1 ? crypto.randomUUID() : null;
-    const [primary, backup] = validatorsFor(req.user);
+    const { primary, backup } = defaultValidators(req.user);
     const created = [];
     const skipped = [];
     let own = null;

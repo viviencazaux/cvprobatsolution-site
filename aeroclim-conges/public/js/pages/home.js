@@ -55,7 +55,7 @@ const personalTodos = () => (me().weak_password ? [['error', html`<strong>Votre 
 function todoList(a) {
   const items = [];
   if (!a) return items;
-  if (!a.mail.enabled) items.push(['error', html`<strong>Les e-mails ne partent pas encore.</strong> Indiquez la boîte d'envoi pour prévenir les salariés et les valideurs.`, '#/admin/parametres', 'Régler l’envoi']);
+  if (!a.mail.enabled) items.push(['error', html`<strong>Les e-mails ne partent pas encore.</strong> ${a.mail.address ? `Il manque le mot de passe de la boîte ${a.mail.address}.` : "Indiquez la boîte d'envoi pour prévenir les salariés et les valideurs."}`, '#/admin/parametres?section=emails', a.mail.address ? 'Le saisir' : 'Régler l’envoi']);
   else if (a.mail.failed || (a.mail.queued && a.mail.lastError)) items.push(['error', html`<strong>${count(a.mail.failed + a.mail.queued, 'e-mail')} en échec.</strong> ${a.mail.lastError}`, '#/admin/parametres?section=emails', 'Voir le détail']);
   if (a.credentialsFile) items.push(['warning', html`<strong>Le fichier des mots de passe provisoires existe toujours.</strong> Une fois les accès transmis, supprimez-le.`, '#/admin/parametres?section=etat', 'Le supprimer']);
   if (a.withoutEmail) items.push(['info', html`<strong>${count(a.withoutEmail, 'salarié')} sans adresse e-mail.</strong> Sans adresse, on n'est prévenu que dans l'application.`, '#/admin/salaries?filtre=sans-email', 'Compléter']);
@@ -78,7 +78,7 @@ export async function render(root) {
       html`<section class="hero"><div><h1>Bonjour ${me().first_name}</h1><p class="hero-date">${capitalize(dateLong(today()))}</p><p class="hero-text">${headline(data.upcoming)}</p></div>
           <a class="btn btn-yellow btn-lg" href="#/nouvelle-demande">${icon('add')}Poser une absence</a></section>
         ${movedNote()}${todos(items.filter(([kind]) => kind === 'error'))}
-        ${admin && html`<section class="section" aria-labelledby="pending-title">
+        ${admin && (me().can_validate || admin.pendingCount > 0) && html`<section class="section" aria-labelledby="pending-title">
           <header class="section-head"><h2 id="pending-title">À valider${admin.pendingCount > 0 && html` <b class="count">${admin.pendingCount}</b>`}</h2>${admin.pendingCount > 0 && html`<a class="link" href="#/admin/demandes">Toutes les demandes</a>`}</header>
           ${admin.pending.length ? html`<div class="pending-list">${admin.pending.map(pendingCard)}</div>` : html`<p class="card quiet">${icon('ok')}Aucune demande en attente. La paie de ${admin.payroll.label} est ${admin.payroll.status === 'closed' ? 'clôturée' : 'en cours de saisie'}.</p>`}
         </section>`}

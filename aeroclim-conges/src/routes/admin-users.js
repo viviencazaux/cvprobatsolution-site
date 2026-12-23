@@ -12,6 +12,7 @@ const { transaction } = require('../db');
 const { publicUser } = require('../context');
 const { makeUsername, titleCase } = require('../lib/names');
 const { sendPasswordLink, linkBase } = require('./auth');
+const { reassignPending } = require('./requests');
 
 function adminUserRoutes(ctx, sessions) {
   const { db, q, audit, notify, revokeLinks, fullName } = ctx;
@@ -71,7 +72,7 @@ function adminUserRoutes(ctx, sessions) {
         subject: `Nouvel administrateur : ${fullName(user)}`,
         mail: {
           title: 'Un nouvel administrateur',
-          paragraphs: [`${fullName(by)} a donné les droits d'administrateur à ${fullName(user)} : cette personne peut valider les congés, gérer les comptes et saisir la paie.`],
+          paragraphs: [`${fullName(by)} a donné les droits d'administrateur à ${fullName(user)} : cette personne a accès aux demandes de congés, aux comptes, à la paie et aux paramètres.`],
           buttonLabel: 'Voir les salariés',
         },
       });
@@ -121,6 +122,7 @@ function adminUserRoutes(ctx, sessions) {
     const user = q.userById.get(existing.id);
     audit(req.user.id, 'user_updated', { id: existing.id });
     if (user.role === 'admin' && existing.role !== 'admin') announceNewAdmin(user, req.user);
+    if (existing.role === 'admin' && !(user.role === 'admin' && user.active)) reassignPending(ctx);
     if (newEmail && existing.email && existing.role === 'admin') ctx.warnOldAddress(existing, user.email);
     res.json({ user: publicUser(user), warning: newEmail ? sharedEmailWarning(user) : null });
   });
@@ -154,7 +156,7 @@ function adminUserRoutes(ctx, sessions) {
   router.post('/invite-all', (req, res) => {
     requireMail();
     const base = linkBase(ctx, req);
-    const users = db.prepare("SELECT * FROM users WHERE active = 1 AND must_change_password = 1 AND email IS NOT NULL AND email != '' ORDER BY last_name").all();
+    const users = db.prepare("SELECT * FROM users WHERE active = 1 AND on_planning = 1 AND must_change_password = 1 AND email IS NOT NULL AND email != '' ORDER BY last_name").all();
     for (const u of users) sendPasswordLink(ctx, u, 'activate', base);
     audit(req.user.id, 'invite_all', { count: users.length });
     res.json({ queued: users.map(fullName) });

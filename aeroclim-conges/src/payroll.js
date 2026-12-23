@@ -140,7 +140,8 @@ function absenceColumns(db, rows) {
 }
 
 /**
- * Salariés à afficher pour un mois : présents dans l'entreprise à un moment du mois, plus ceux qui ont déjà une saisie.
+ * Salariés à afficher pour un mois : présents dans l'entreprise à un moment du mois, plus ceux qui ont déjà une saisie,
+ * sauf les personnes retirées du planning et de la paie.
  * Un mois clôturé est figé : seules les lignes enregistrées à la clôture restent.
  */
 function employeesOf(db, month, closed) {
@@ -150,12 +151,11 @@ function employeesOf(db, month, closed) {
   return db
     .prepare(
       `SELECT * FROM users u
-       WHERE (u.on_planning = 1 AND (u.hire_date IS NULL OR u.hire_date <= ?)
-              AND (u.departure_date >= ? OR (u.departure_date IS NULL AND u.active = 1)))
-          OR ${saved}
+       WHERE u.on_planning = 1
+         AND (${saved} OR ((u.hire_date IS NULL OR u.hire_date <= ?) AND (u.departure_date >= ? OR (u.departure_date IS NULL AND u.active = 1))))
        ORDER BY u.last_name, u.first_name`
     )
-    .all(to, from, month);
+    .all(month, to, from);
 }
 
 /** Données du mois : une ligne par salarié (saisie enregistrée ou valeurs proposées). */
@@ -239,6 +239,8 @@ function saveEntries(db, month, entries, userId) {
 function closeMonth(db, month, userId) {
   const untouched = getMonth(db, month).rows.filter((r) => !r.saved).map((r) => ({ user_id: r.user.id }));
   saveEntries(db, month, untouched, userId);
+  // Le mois est figé tel qu'il est affiché : une ancienne saisie pour une personne retirée de la paie n'y revient pas
+  db.prepare('DELETE FROM payroll_entries WHERE month = ? AND user_id IN (SELECT id FROM users WHERE on_planning = 0)').run(month);
   db.prepare(
     `INSERT INTO payroll_months (month, status, closed_by, closed_at, cp_unit) VALUES (?, 'closed', ?, datetime('now'), ?)
      ON CONFLICT (month) DO UPDATE SET status = 'closed', closed_by = excluded.closed_by, closed_at = excluded.closed_at, cp_unit = excluded.cp_unit`

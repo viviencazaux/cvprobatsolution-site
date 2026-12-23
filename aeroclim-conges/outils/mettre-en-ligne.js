@@ -228,7 +228,7 @@ function upload(target, archive) {
 }
 
 // ---------- Archive envoyée au serveur ----------
-const FILES = ['Dockerfile', 'docker-compose.yml', '.dockerignore', '.env.example', 'README.md', 'package.json', 'package-lock.json', 'server.js', 'salaries.csv'];
+const FILES = ['Dockerfile', 'docker-compose.yml', '.dockerignore', '.env.example', 'README.md', 'package.json', 'package-lock.json', 'server.js', 'salaries.csv', 'reglages.json'];
 const FOLDERS = ['src', 'public', 'serveur'];
 
 function listFiles(folder) {

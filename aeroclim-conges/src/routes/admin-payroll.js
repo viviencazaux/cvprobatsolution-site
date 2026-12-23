@@ -9,7 +9,7 @@ const { transaction } = require('../db');
 const { sendWorkbook } = require('../excel/style');
 
 function adminPayrollRoutes(ctx) {
-  const { db, q, notify, audit, fullName } = ctx;
+  const { db, notify, audit, validatorsFor, fullName } = ctx;
   const router = express.Router();
 
   router.param('month', (req, _res, next, month) => next(payroll.monthBounds(month) ? undefined : Object.assign(new Error('Mois invalide.'), { status: 400 })));
@@ -31,8 +31,8 @@ function adminPayrollRoutes(ctx) {
     audit(req.user.id, 'payroll_closed', { month });
     const data = payroll.getMonth(db, month);
     const by = fullName(req.user);
-    for (const a of q.admins.all()) {
-      if (a.id === req.user.id) continue;
+    // Un administrateur qui ne valide pas les congés ne suit pas non plus la paie : il y a accès, mais n'est pas sollicité
+    for (const a of validatorsFor(req.user)) {
       notify(a, {
         message: `La saisie de paie de ${data.label} est clôturée par ${by}. Le fichier Excel est prêt à être téléchargé.`,
         link: '#/admin/paie',

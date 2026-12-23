@@ -25,7 +25,7 @@ export function counters(data, yearSelect) {
   const others = types().filter((t) => t.code !== 'cp' && byType[t.code] && byType[t.code].taken + byType[t.code].upcoming + byType[t.code].pending > 0);
   return html`<section class="card counters" aria-labelledby="counters-title">
     <header class="card-head"><h2 id="counters-title">Mon année</h2>${yearSelect}</header>
-    <div class="counter-main"><b>${num(cp.taken)}</b><p><strong>${plural(cp.taken, 'jour')} de congés payés ${plural(cp.taken, 'pris')}</strong><br><small>comptés en jours ${unit === 'ouvrables' ? 'ouvrables, du lundi au samedi' : 'ouvrés, du lundi au vendredi'}</small></p></div>
+    <div class="counter-main"><b>${num(cp.taken)}</b><p><strong>${plural(cp.taken, 'jour')} de congés payés pris</strong><br><small>comptés en jours ${unit === 'ouvrables' ? 'ouvrables, du lundi au samedi' : 'ouvrés, du lundi au vendredi'}</small></p></div>
     <dl class="counter-rows">
       <div><dt>À venir, acceptés</dt><dd>${num(cp.upcoming)}</dd></div>
       <div><dt>En attente de réponse</dt><dd>${num(cp.pending)}</dd></div>
@@ -48,6 +48,12 @@ export const movedNote = () => {
 
 /** Écran vide, avec le pingouin. */
 export const emptyState = (title, text, action = '') => html`<div class="empty"><img src="/img/pingouin.webp" width="232" height="344" alt=""><div><h3>${title}</h3>${text && html`<p>${text}</p>`}${action}</div></div>`;
+
+/** Menus du valideur prioritaire et du second valideur : jamais deux fois la même personne. */
+export function keepDistinct(first, second) {
+  [...second.options].forEach((o) => (o.disabled = Boolean(o.value) && o.value === first.value));
+  if (second.value && second.value === first.value) second.value = [...second.options].find((o) => o.value && !o.disabled)?.value || '';
+}
 
 export const people = (list, max = 6) => {
   const names = [...new Set(list.map((p) => p.name))];

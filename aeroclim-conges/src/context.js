@@ -49,6 +49,9 @@ function createContext({ db, mailer, queue, config = {}, log = console.log }) {
     queue?.enqueue({ userId: user.id, to: user.email, subject, text, html, kind: 'notification' });
   }
 
+  /** Boîte d'envoi en quelques mots : prête ou non, son adresse si elle est connue, messages en attente ou en échec. */
+  const mailState = () => ({ enabled: Boolean(mailer?.enabled), address: mailer?.publicSettings?.()?.user || '', ...(queue ? queue.stats() : {}) });
+
   /** L'application répond à son adresse définitive : les administrateurs l'apprennent. */
   function announceAddress(url) {
     log(`Adresse définitive en service : ${url}`);
@@ -86,30 +89,42 @@ function createContext({ db, mailer, queue, config = {}, log = console.log }) {
   const revokeLinks = (userId) => db.prepare('DELETE FROM password_tokens WHERE user_id = ?').run(userId);
 
   // ---------- Valideurs ----------
-  /** Administrateurs pouvant valider les demandes d'une personne, dans l'ordre proposé par défaut. */
+  /**
+   * Personnes à qui l'on adresse les demandes de quelqu'un, dans l'ordre proposé : les administrateurs qui valident les congés.
+   * S'il n'en reste aucun d'autre que cette personne, tous les administrateurs : une demande n'est jamais bloquée.
+   */
   function validatorsFor(user) {
     const preferred = [Number(settings.get('default_validator_id')), Number(settings.get('default_backup_validator_id'))];
     const rank = (a) => {
       const i = preferred.indexOf(a.id);
       return i === -1 ? preferred.length : i;
     };
-    return q.admins
-      .all()
-      .filter((a) => a.id !== user.id)
-      .sort((a, b) => rank(a) - rank(b) || a.last_name.localeCompare(b.last_name, 'fr'));
+    const others = q.admins.all().filter((a) => a.id !== user.id);
+    const validators = others.filter((a) => a.can_validate);
+    return (validators.length ? validators : others).sort((a, b) => rank(a) - rank(b) || a.last_name.localeCompare(b.last_name, 'fr'));
+  }
+
+  /** Valideurs présélectionnés pour une personne : le prioritaire, et le second si les Paramètres en prévoient un. */
+  function defaultValidators(user) {
+    const [primary = null, second = null] = validatorsFor(user);
+    const noSecond = settings.get('default_validator_id') && !settings.get('default_backup_validator_id');
+    return { primary, backup: noSecond ? null : second };
   }
 
   /**
-   * Valideurs concernés par une demande : ceux qu'elle désigne, s'ils sont toujours administrateurs.
-   * À défaut (ancienne demande, valideurs partis ou redevenus salariés), tous les administrateurs.
+   * Valideurs concernés par une demande : ceux qu'elle désigne, s'ils valident toujours les congés.
+   * À défaut (ancienne demande, valideurs partis ou retirés), les valideurs habituels.
    */
   function requestValidators(request) {
-    const admins = q.admins.all().filter((u) => u.id !== request.user_id);
-    const chosen = [request.validator_id, request.backup_validator_id].map((id) => admins.find((a) => a.id === id)).filter(Boolean);
-    return chosen.length ? chosen : admins;
+    const possible = validatorsFor({ id: request.user_id });
+    const chosen = [request.validator_id, request.backup_validator_id].map((id) => possible.find((a) => a.id === id)).filter(Boolean);
+    return chosen.length ? chosen : possible;
   }
 
-  return { db, mailer, queue, config, log, q, settings, audit, address, appUrl, notify, warnOldAddress, revokeLinks, validatorsFor, requestValidators, fullName };
+  return {
+    db, mailer, queue, config, log, q, settings, audit, address, appUrl, mailState, notify, warnOldAddress, revokeLinks,
+    validatorsFor, defaultValidators, requestValidators, fullName,
+  };
 }
 
 /** Informations d'un compte transmises au navigateur (jamais l'empreinte du mot de passe). */
@@ -127,6 +142,7 @@ function publicUser(u) {
     hire_date: u.hire_date,
     departure_date: u.departure_date,
     on_planning: Boolean(u.on_planning),
+    can_validate: u.role === 'admin' && Boolean(u.can_validate),
     last_login_at: u.last_login_at,
   };
 }

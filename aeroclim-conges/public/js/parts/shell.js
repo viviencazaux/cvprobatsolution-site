@@ -22,7 +22,7 @@ const ADMIN = [
 // Barre du bas (téléphone) : cinq accès, l'ajout au centre
 const tabs = () =>
   isAdmin()
-    ? [MINE[0], { ...ADMIN[0], label: 'À valider' }, MINE[1], MINE[3], { menu: true, label: 'Menu', icon: 'menu' }]
+    ? [MINE[0], ADMIN[0], MINE[1], MINE[3], { menu: true, label: 'Menu', icon: 'menu' }]
     : [MINE[0], { ...MINE[2], label: 'Demandes' }, MINE[1], MINE[3], { path: '#/profil', label: 'Profil', icon: 'user' }];
 
 const sideLink = (n) => html`<a href="${n.path}" data-nav="${n.path}" title="${n.label}">${icon(n.icon)}<span>${n.label}</span>${n.badge && html`<b class="count" data-pending hidden></b>`}</a>`;
@@ -102,6 +102,8 @@ export function updateShell(path) {
   currentPath = path;
   applyRail(path);
   $$('[data-nav]').forEach((a) => (a.dataset.nav === path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  // Un administrateur qui ne valide pas les congés consulte les demandes sans être sollicité
+  $$('[data-nav="#/admin/demandes"]').forEach((a) => (a.title = $('span', a).textContent = me()?.can_validate ? 'À valider' : 'Demandes'));
   const { unread = 0, pendingToReview = 0 } = state.session || {};
   const set = (selector, n, label) =>
     $$(selector).forEach((el) => {

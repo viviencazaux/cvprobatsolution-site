@@ -70,7 +70,7 @@ if [ "$SOURCE" != "$CIBLE" ]; then
     rm -rf "${CIBLE:?}/$element"
     cp -R "$SOURCE/$element" "$CIBLE/$element"
   done
-  for element in server.js package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example README.md salaries.csv; do
+  for element in server.js package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example README.md salaries.csv reglages.json; do
     [ ! -f "$SOURCE/$element" ] || cp "$SOURCE/$element" "$CIBLE/$element"
   done
 fi
@@ -89,7 +89,9 @@ if [ "$SOURCE" != "$CIBLE" ] && [ -f "$SOURCE/data/conges.db" ]; then
     info "Données reprises."
   fi
 fi
-[ ! -f salaries.csv ] || chmod 644 salaries.csv
+for element in salaries.csv reglages.json; do
+  [ ! -f "$element" ] || chmod 644 "$element"
+done
 chown -R "$UTILISATEUR_APPLI:$UTILISATEUR_APPLI" data
 chmod 700 data
 info "Fichiers en place dans $CIBLE"

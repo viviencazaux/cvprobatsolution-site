@@ -141,7 +141,7 @@ function openDatabase(file) {
 
 // Mises à jour du schéma pour les bases déjà créées par une version précédente. Aucune donnée n'est perdue :
 // on ajoute seulement ce qui manque, puis on note la version atteinte (PRAGMA user_version).
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 /** Avant la toute première ouverture par une nouvelle version, garde une copie de la base telle quelle. */
 function keepPreviousVersion(db, file) {
@@ -165,6 +165,7 @@ function migrate(db) {
   addColumn('leave_requests', 'created_by', 'INTEGER REFERENCES users(id)');
   addColumn('leave_requests', 'batch_id', 'TEXT');
   addColumn('users', 'on_planning', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('users', 'can_validate', 'INTEGER NOT NULL DEFAULT 1'); // ne concerne que les administrateurs
   addColumn('users', 'last_login_at', 'TEXT');
   addColumn('users', 'departure_date', 'TEXT');
   addColumn('users', 'weak_password', 'INTEGER NOT NULL DEFAULT 0');
@@ -183,9 +184,10 @@ function migrate(db) {
       db.exec(`UPDATE users SET last_login_at = (
         SELECT MAX(created_at) FROM audit_log a WHERE a.user_id = users.id AND a.action IN ('login', 'account_activated', 'password_reset_by_link')
       ) WHERE last_login_at IS NULL`);
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      db.exec('PRAGMA user_version = 2');
     });
   }
+  if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
 function transaction(db, fn) {

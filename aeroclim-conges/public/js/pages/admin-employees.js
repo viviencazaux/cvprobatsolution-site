@@ -10,10 +10,12 @@ import { openAbsenceDialog } from '../parts/absence-dialog.js';
 
 export const title = 'Salariés';
 
+/** Salarié en poste. Un compte retiré du planning et de la paie donne seulement accès à l'application. */
+const isStaff = (u) => u.active && u.on_planning;
 const FILTERS = {
-  '': ['Tous les comptes actifs', (u) => u.active],
-  'sans-email': ['Sans adresse e-mail', (u) => u.active && !u.email],
-  'jamais-connectes': ['Jamais connectés', (u) => u.active && u.must_change_password],
+  '': ['Tous les salariés', isStaff],
+  'sans-email': ['Sans adresse e-mail', (u) => isStaff(u) && !u.email],
+  'jamais-connectes': ['Jamais connectés', (u) => isStaff(u) && u.must_change_password],
   administrateurs: ['Administrateurs', (u) => u.active && u.role === 'admin'],
   desactives: ['Comptes désactivés', (u) => !u.active],
 };
@@ -61,26 +63,29 @@ export async function render(root, { query }) {
   );
 
   function drawSummary() {
-    const active = users.filter((u) => u.active);
-    const missing = active.filter((u) => !u.email).length;
-    $('#total', root).textContent = `${active.length} actifs`;
+    const staff = users.filter(isStaff);
+    const missing = staff.filter((u) => !u.email).length;
+    $('#total', root).textContent = `${staff.length} actifs`;
     mount($('#summary', root), missing ? alertBox('info', html`<p><strong>${count(missing, 'salarié')} sans adresse e-mail.</strong> Saisissez les adresses directement dans le tableau : elles s'enregistrent avec la touche Entrée.</p>`) : '');
   }
 
   function drawRows() {
     const q = fold(filter.search);
-    const list = users.filter((u) => FILTERS[filter.only][1](u) && (!q || fold(`${u.last_name} ${u.first_name} ${u.last_name} ${u.username} ${u.email}`).includes(q)));
+    const matches = (u) => !q || fold(`${u.last_name} ${u.first_name} ${u.last_name} ${u.username} ${u.email}`).includes(q);
+    const list = users.filter((u) => FILTERS[filter.only][1](u) && matches(u));
+    const outside = filter.only ? [] : users.filter((u) => u.active && !u.on_planning && matches(u));
+    const table = (rows, { staff = true } = {}) =>
+      html`<table class="table stackable employees"><thead><tr><th>${staff ? 'Salarié' : 'Compte'}</th><th>Adresse e-mail</th>${staff && html`<th class="num">CP pris</th><th class="num">CP à venir</th><th class="num">Autres absences</th><th class="num">En attente</th>`}<th></th></tr></thead><tbody>${rows.map((u) => {
+        const t = totals(u);
+        return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${standing(u)}</small></span></button></td>
+          <td data-label="E-mail"><span class="mail-cell"><input type="email" data-email value="${u.email || ''}" placeholder="Ajouter une adresse" aria-label="Adresse e-mail de ${fullName(u)}" autocomplete="off" spellcheck="false" class="${!u.email && 'is-missing'}"><i class="mail-state" aria-hidden="true"></i></span></td>
+          ${staff && html`<td class="num" data-label="CP pris">${cell(t.cp)}</td><td class="num" data-label="CP à venir">${cell(t.next)}</td><td class="num" data-label="Autres absences">${cell(t.other)}</td><td class="num" data-label="En attente">${cell(t.pending)}</td>`}
+          <td class="end"><button type="button" class="btn btn-ghost btn-sm" data-open>Ouvrir</button></td></tr>`;
+      })}</tbody></table>`;
     mount(
       $('#rows', root),
-      list.length
-        ? html`<table class="table stackable employees"><thead><tr><th>Salarié</th><th>Adresse e-mail</th><th class="num">CP pris</th><th class="num">CP à venir</th><th class="num">Autres absences</th><th class="num">En attente</th><th></th></tr></thead><tbody>${list.map((u) => {
-            const t = totals(u);
-            return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${standing(u)}</small></span></button></td>
-              <td data-label="E-mail"><span class="mail-cell"><input type="email" data-email value="${u.email || ''}" placeholder="Ajouter une adresse" aria-label="Adresse e-mail de ${fullName(u)}" autocomplete="off" spellcheck="false" class="${!u.email && 'is-missing'}"><i class="mail-state" aria-hidden="true"></i></span></td>
-              <td class="num" data-label="CP pris">${cell(t.cp)}</td><td class="num" data-label="CP à venir">${cell(t.next)}</td><td class="num" data-label="Autres absences">${cell(t.other)}</td><td class="num" data-label="En attente">${cell(t.pending)}</td>
-              <td class="end"><button type="button" class="btn btn-ghost btn-sm" data-open>Ouvrir</button></td></tr>`;
-          })}</tbody></table>`
-        : html`<p class="muted">Aucun salarié ne correspond.</p>`
+      html`${list.length ? table(list) : !outside.length && html`<p class="muted">Aucun salarié ne correspond.</p>`}
+        ${outside.length > 0 && html`<section class="outside"><h2>Accès à l'application seulement</h2><p class="muted">Ces comptes ne figurent ni dans le planning, ni dans la paie, ni dans le nombre de salariés.</p>${table(outside, { staff: false })}</section>`}`
     );
   }
   const redraw = () => {
@@ -155,7 +160,7 @@ export async function render(root, { query }) {
     <div class="dates"><div class="field"><label for="u-last">Nom</label><input id="u-last" name="last_name" value="${u?.last_name || ''}" required></div>
       <div class="field"><label for="u-first">Prénom</label><input id="u-first" name="first_name" value="${u?.first_name || ''}" required></div></div>
     <div class="field"><label for="u-email">Adresse e-mail</label><input id="u-email" name="email" type="email" value="${u?.email || ''}" placeholder="pour les notifications et la première connexion"></div>
-    <div class="field"><label for="u-role">Accès</label><select id="u-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' && html`selected`}>Administrateur</option></select></div>
+    <div class="field"><label for="u-role">Accès</label><select id="u-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' && html`selected`}>Administrateur</option></select>${u?.role === 'admin' && html`<p class="field-help">${u.can_validate ? 'Valide les demandes de congés.' : 'Ne valide pas les demandes de congés.'} Ce choix se fait dans <a href="#/admin/parametres?section=conges">Paramètres</a>.</p>`}</div>
     <div class="dates"><div class="field"><label for="u-hire">Date d'entrée</label><input id="u-hire" name="hire_date" type="date" value="${u?.hire_date || ''}"></div>
       <div class="field"><label for="u-leave">Date de sortie</label><input id="u-leave" name="departure_date" type="date" value="${u?.departure_date || ''}"></div></div>
     <p class="field-help">À remplir au départ du salarié : il reste dans la saisie de paie de son dernier mois, et son compte se ferme le lendemain. Son historique est gardé.</p>
@@ -260,7 +265,7 @@ export async function render(root, { query }) {
   // ---------- Invitations ----------
   $('#invite', root).addEventListener('click', async (e) => {
     const button = e.currentTarget;
-    const waiting = users.filter((u) => u.active && u.must_change_password);
+    const waiting = users.filter((u) => isStaff(u) && u.must_change_password);
     const ready = waiting.filter((u) => u.email);
     const without = waiting.length - ready.length;
     if (!ready.length) {

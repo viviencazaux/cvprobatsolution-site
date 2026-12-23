@@ -1,11 +1,13 @@
 // Paramètres : état de l'application, e-mails, congés et valideurs, journal d'activité.
 
-import { $, $$, html, mount } from '../core/dom.js';
+import { $, $$, html, mount, on } from '../core/dom.js';
 import { api, download, refreshSession } from '../core/api.js';
 import { icon } from '../core/icons.js';
 import { ago, count, dateOfStamp, dateShort, dateTime, daysBetween, plural, today } from '../core/format.js';
 import { me } from '../core/state.js';
 import { alertBox, askConfirm, busy, toast } from '../core/ui.js';
+import { keepDistinct } from '../parts/bits.js';
+import { updateShell } from '../parts/shell.js';
 
 export const title = 'Paramètres';
 
@@ -68,7 +70,7 @@ async function overview(el) {
   mount(
     el,
     html`<section class="card"><h2>L'application est-elle prête ?</h2><ul class="states">
-        ${item(s.mail.enabled && !problem, "Boîte d'envoi", !s.mail.enabled ? 'Aucun e-mail ne part pour le moment.' : problem ? `${count(problem, 'message')} en échec. ${s.mail.lastError || ''}` : s.mail.lastSentAt ? `Dernier message parti ${ago(s.mail.lastSentAt)}.` : 'Réglée. Faites un envoi de test pour vérifier.', html`<a class="btn btn-ghost btn-sm" href="#/admin/parametres?section=emails">Régler</a>`)}
+        ${item(s.mail.enabled && !problem, "Boîte d'envoi", !s.mail.enabled ? `Aucun e-mail ne part pour le moment${s.mail.address ? ` : il manque le mot de passe de ${s.mail.address}` : ''}.` : problem ? `${count(problem, 'message')} en échec. ${s.mail.lastError || ''}` : s.mail.lastSentAt ? `Dernier message parti ${ago(s.mail.lastSentAt)}.` : 'Réglée. Faites un envoi de test pour vérifier.', html`<a class="btn btn-ghost btn-sm" href="#/admin/parametres?section=emails">Régler</a>`)}
         ${addressItem(s)}
         ${item(s.users.withEmail === s.users.active, 'Adresses des salariés', `${s.users.withEmail} sur ${s.users.active} ont une adresse e-mail.`, s.users.withEmail < s.users.active && html`<a class="btn btn-ghost btn-sm" href="#/admin/salaries?filtre=sans-email">Compléter</a>`)}
         ${item(s.users.connected === s.users.active ? true : null, 'Premières connexions', `${s.users.connected} sur ${s.users.active} ${plural(s.users.connected, 'a', 'ont')} choisi ${plural(s.users.connected, 'son', 'leur')} mot de passe.`, s.users.connected < s.users.active && html`<a class="btn btn-ghost btn-sm" href="#/admin/salaries?filtre=jamais-connectes">Inviter</a>`)}
@@ -124,7 +126,7 @@ async function emails(el) {
   mount(
     el,
     html`<div class="columns columns-even"><section class="card"><h2>Boîte qui envoie les notifications</h2>
-        ${state.enabled ? alertBox('ok', html`<p>Les messages partent de <strong>${s.user || s.host}</strong>, par le serveur ${s.host} (port ${s.port}).</p>`) : alertBox('warning', html`<p>Aucun e-mail ne part pour le moment. Indiquez la boîte à utiliser, enregistrez, puis faites un test.</p>`)}
+        ${state.enabled ? alertBox('ok', html`<p>Les messages partent de <strong>${s.user || s.host}</strong>, par le serveur ${s.host} (port ${s.port}).</p>`) : alertBox('warning', s.user ? html`<p>L'adresse d'envoi est <strong>${s.user}</strong>. Il manque son mot de passe : saisissez-le ci-dessous, enregistrez, puis faites un test.</p>` : html`<p>Aucun e-mail ne part pour le moment. Indiquez la boîte à utiliser, enregistrez, puis faites un test.</p>`)}
         <form id="mail-form" class="stack"><div id="mail-message" aria-live="polite"></div>
           <div class="field"><label for="m-preset">Fournisseur</label><select id="m-preset">${Object.entries(PRESETS).map(([k, x]) => html`<option value="${k}" ${k === preset && html`selected`}>${x.label}</option>`)}</select></div>
           <div class="field"><label for="m-user">Adresse de la boîte</label><input id="m-user" name="user" type="email" value="${s.user || ''}" placeholder="conges@exemple.fr" autocomplete="off" required></div>
@@ -207,16 +209,15 @@ async function emails(el) {
 // ---------- Congés et valideurs ----------
 async function leaves(el) {
   const s = await api.get('/admin/settings');
-  const options = (id) => s.admins.map((a) => html`<option value="${a.id}" ${a.id === id && html`selected`}>${a.name}</option>`);
   mount(
     el,
-    html`<div class="columns columns-even"><section class="card"><h2>Valideurs proposés</h2><p>Ils sont présélectionnés dans « Nouvelle demande ». Le salarié peut en choisir d'autres dans les menus.</p>
+    html`<div class="columns columns-even"><section class="card"><h2 id="who">Qui valide les demandes ?</h2><p>Les administrateurs cochés sont proposés aux salariés et prévenus des demandes.</p>
         <form id="validators" class="stack"><div class="message" aria-live="polite"></div>
-          <div class="field"><label for="v-first">Valideur prioritaire</label><select id="v-first" name="defaultValidator">${options(s.defaultValidator)}</select></div>
-          <div class="field"><label for="v-second">Second valideur</label><select id="v-second" name="defaultBackup"><option value="">Personne d'autre</option>${options(s.defaultBackup)}</select></div>
+          <div class="checks" role="group" aria-labelledby="who">${s.admins.map((a) => html`<label class="check"><input type="checkbox" name="validator" value="${a.id}" ${a.canValidate && html`checked`}> <span><strong>${a.name}</strong><br>${a.email ? html`<span class="muted small">${a.email}</span>` : html`<span class="small bad">Pas d'adresse e-mail : ne reçoit aucun message</span>`}</span></label>`)}</div>
+          <div class="field"><label for="v-first">Valideur prioritaire</label><select id="v-first" name="defaultValidator"></select></div>
+          <div class="field"><label for="v-second">Second valideur</label><select id="v-second" name="defaultBackup"></select><p class="field-help">Ces deux choix sont présélectionnés dans « Nouvelle demande ». Le salarié peut les changer.</p></div>
           <div><button type="submit" class="btn btn-primary">Enregistrer</button></div></form>
-        <h3>Administrateurs</h3><ul class="plain">${s.admins.map((a) => html`<li><strong>${a.name}</strong><br>${a.email ? html`<span class="muted small">${a.email}</span>` : html`<span class="small bad">Pas d'adresse e-mail : ne reçoit aucun message</span>`}</li>`)}</ul>
-        <p class="card-foot">Pour ajouter un administrateur ou changer une adresse, passez par <a href="#/admin/salaries">Salariés</a>.</p></section>
+        <p class="card-foot">Une personne décochée garde tous ses accès d'administrateur. Pour ajouter un administrateur ou changer une adresse, passez par <a href="#/admin/salaries">Salariés</a>.</p></section>
       <section class="card"><h2>Décompte et types d'absence</h2>
         <form id="leave" class="stack"><div class="message" aria-live="polite"></div>
           <div class="field"><label for="l-mode">Les congés payés sont comptés</label><select id="l-mode" name="cpDayMode"><option value="ouvrables" ${s.cpDayMode === 'ouvrables' && html`selected`}>en jours ouvrables, du lundi au samedi (caisse du BTP)</option><option value="ouvres" ${s.cpDayMode === 'ouvres' && html`selected`}>en jours ouvrés, du lundi au vendredi</option></select>
@@ -225,6 +226,22 @@ async function leaves(el) {
           <div><button type="submit" class="btn btn-primary">Enregistrer</button></div></form>
         <p class="card-foot">Les droits à congés payés sont calculés et versés par la caisse des congés du BTP (CIBTP) : l'application ne tient pas de solde.</p></section></div>`
   );
+  const { defaultValidator: first, defaultBackup: second } = $('#validators', el);
+  let alone = !s.defaultBackup && s.admins.filter((a) => a.canValidate).length > 1; // « Personne d'autre » choisi exprès
+  /** Les menus ne proposent que les personnes cochées. Une personne décochée laisse sa place à la suivante. */
+  const drawChoices = (primary, backup) => {
+    const ticked = s.admins.filter((a) => $(`[name=validator][value="${a.id}"]`, el).checked);
+    const fill = (select, chosen, none) => mount(select, html`${none && html`<option value="">${none}</option>`}${ticked.map((a) => html`<option value="${a.id}" ${a.id === chosen && html`selected`}>${a.name}</option>`)}`);
+    const has = (id) => ticked.some((a) => a.id === id);
+    const top = has(primary) ? primary : has(backup) ? backup : ticked[0]?.id;
+    fill(first, top, !ticked.length && 'Cochez au moins une personne');
+    fill(second, alone ? null : has(backup) && backup !== top ? backup : ticked.find((a) => a.id !== top)?.id, "Personne d'autre");
+    keepDistinct(first, second);
+  };
+  drawChoices(s.defaultValidator, s.defaultBackup);
+  first.addEventListener('change', () => keepDistinct(first, second));
+  second.addEventListener('change', () => (alone = !second.value));
+  on(el, 'change', '[name=validator]', () => drawChoices(Number(first.value), Number(second.value)));
   const wire = (selector, read) => {
     const form = $(selector, el);
     form.addEventListener('submit', (e) => {
@@ -232,11 +249,12 @@ async function leaves(el) {
       busy($('button', form), async () => {
         await api.put('/admin/settings', read(form));
         await refreshSession();
+        updateShell('#/admin/parametres');
         say($('.message', form), 'ok', 'Enregistré.');
       }, { onError: (err) => say($('.message', form), 'error', err.message) });
     });
   };
-  wire('#validators', (f) => ({ defaultValidator: f.defaultValidator.value, defaultBackup: f.defaultBackup.value }));
+  wire('#validators', (f) => ({ validators: $$('[name=validator]:checked', f).map((i) => Number(i.value)), defaultValidator: f.defaultValidator.value, defaultBackup: f.defaultBackup.value }));
   wire('#leave', (f) => ({ cpDayMode: f.cpDayMode.value, disabledTypes: $$('[name=type]:not(:checked)', f).map((i) => i.value) }));
 }
 

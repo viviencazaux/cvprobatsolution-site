@@ -11,7 +11,7 @@ import { openAbsenceDialog } from '../parts/absence-dialog.js';
 import { daysOf, emptyState, STATUS, statusTag, typeTag } from '../parts/bits.js';
 import { updateShell } from '../parts/shell.js';
 
-export const title = 'À valider';
+export let title = 'À valider';
 export const live = true;
 const PAGE = 50;
 
@@ -21,16 +21,19 @@ export async function render(root) {
   let pending = [];
   let history = [];
   let shown = PAGE;
-  const employees = await api.get('/admin/users');
+  const watching = !me().can_validate; // a accès aux demandes, sans être un des valideurs
+  title = watching ? 'Demandes' : 'À valider';
+  const [employees, { validators }] = await Promise.all([api.get('/admin/users'), watching ? api.get('/validators') : { validators: [] }]);
 
   mount(
     root,
-    html`<header class="page-head"><h1>À valider</h1><div class="actions"><button type="button" class="btn btn-ghost" id="direct">${icon('company')}Saisir une absence</button></div></header>
+    html`<header class="page-head"><h1>${title}</h1><div class="actions"><button type="button" class="btn btn-ghost" id="direct">${icon('company')}Saisir une absence</button></div></header>
+      ${validators.length > 0 && html`<p class="muted">Les demandes sont adressées à ${validators.map((v) => v.name).join(' et ')}. Vous pouvez y répondre à leur place en cas de besoin.</p>`}
       <section id="pending" aria-label="Demandes en attente"></section>
       <section class="card" aria-labelledby="history-title"><header class="card-head"><h2 id="history-title">Toutes les demandes</h2></header>
         <form class="toolbar" id="filters">
           <select name="status" aria-label="Statut"><option value="">Tous les statuts</option>${Object.entries(STATUS).map(([k, s]) => html`<option value="${k}" ${filter.status === k && html`selected`}>${s.label}</option>`)}</select>
-          <select name="user_id" aria-label="Salarié"><option value="">Tous les salariés</option>${employees.map((u) => html`<option value="${u.id}" ${String(filter.user_id) === String(u.id) && html`selected`}>${u.last_name} ${u.first_name}</option>`)}</select>
+          <select name="user_id" aria-label="Salarié"><option value="">Tous les salariés</option>${employees.filter((u) => u.on_planning || String(filter.user_id) === String(u.id)).map((u) => html`<option value="${u.id}" ${String(filter.user_id) === String(u.id) && html`selected`}>${u.last_name} ${u.first_name}</option>`)}</select>
           <select name="year" aria-label="Année"><option value="">Toutes les années</option>${yearOptions(Number(filter.year), thisYear)}</select>
           <span class="spacer"></span><button type="button" class="btn btn-ghost btn-sm" id="export">${icon('download')}Exporter en Excel</button>
         </form><div id="history"></div></section>`

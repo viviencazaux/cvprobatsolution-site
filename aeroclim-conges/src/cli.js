@@ -14,6 +14,7 @@ const passwords = require('./lib/passwords');
 const { makeUsername, titleCase } = require('./lib/names');
 const { loadEmployees } = require('./employees-file');
 const { seedIfEmpty, applyDefaultValidators } = require('./seed');
+const { deliverSettings } = require('./requested-settings');
 const { snapshot } = require('./backup');
 
 /** Pose des questions au clavier : withPrompt(async (ask) => { const nom = await ask('Nom : '); … }) */
@@ -113,8 +114,12 @@ async function main() {
     const employees = loadEmployees(config.dataDir);
     seedIfEmpty(db, employees, config.dataDir);
     applyDefaultValidators(db, employees);
+    deliverSettings(db, config.dataDir);
     await COMMANDS[command](db, args, config);
-    if (command === 'create-admin') COMMANDS.admins(db, [], config);
+    if (command === 'create-admin') {
+      deliverSettings(db, config.dataDir); // le compte créé peut être concerné
+      COMMANDS.admins(db, [], config);
+    }
   } finally {
     db.close();
   }

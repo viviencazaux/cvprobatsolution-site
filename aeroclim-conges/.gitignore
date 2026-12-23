@@ -2,5 +2,6 @@ node_modules/
 data/
 .env
 .env.txt
-# Liste nominative des salariés : jamais dans le code source
+# Liste des salariés et réglages nominatifs : jamais dans le code source
 salaries.csv
+reglages.json

@@ -20,6 +20,7 @@ Au tout premier démarrage, un compte est créé pour chaque personne de `salari
 | `creer-admin-windows.bat` | Crée un administrateur, ou lui redonne un mot de passe |
 | `mettre-en-ligne-windows.bat` | Installe ou met à jour l'application sur le serveur |
 | `salaries.csv` | Liste de départ : `Nom;Prénom;E-mail;Rôle;Valideur` (absente du dépôt, car nominative) |
+| `reglages.json` | Facultatif : réglages appliqués **une seule fois** au démarrage (voir `src/requested-settings.js`). Ce qui est changé ensuite dans l'application est conservé. Absent du dépôt, comme `salaries.csv` |
 | `data/` | Base de données et sauvegardes : **à ne jamais supprimer** |
 
 **Mettre à jour** : fermer la fenêtre noire, extraire la nouvelle archive dans le même dossier en remplaçant les fichiers, relancer `demarrer-windows.bat`. Le dossier `data` n'est pas dans l'archive : il est conservé, et la base est adaptée automatiquement (une copie de l'ancienne est gardée dans `data/sauvegardes`).
@@ -98,9 +99,11 @@ sudo docker compose start conges
 
 - **Congés payés** : l'entreprise relève de la caisse des congés payés du bâtiment (CIBTP), qui calcule les droits. L'application n'affiche donc **aucun solde** : elle compte les jours posés, en jours ouvrables (du lundi au samedi, hors jours fériés). Le décompte en jours ouvrés se choisit dans Paramètres.
 - **Autres absences** (maladie, événement familial, sans solde, absence exceptionnelle) : en jours ouvrés. Les RTT sont désactivés, et réactivables dans Paramètres.
-- **Validation** : le salarié choisit un valideur prioritaire et un second valideur parmi les administrateurs. Les deux sont prévenus et l'un ou l'autre peut répondre. Personne ne valide sa propre demande.
+- **Validation** : dans **Paramètres > Congés et valideurs**, on coche les administrateurs qui valident les demandes, et on choisit le valideur prioritaire et le second présélectionnés. Le salarié peut en changer dans sa demande. Les deux sont prévenus et l'un ou l'autre peut répondre. Personne ne valide sa propre demande.
+- **Administrateur qui ne valide pas** : il garde tous ses accès, sans être proposé aux salariés ni prévenu des demandes. Une demande en attente qui lui était adressée passe aux valideurs habituels.
+- **Compte retiré du planning et de la paie** (case à décocher dans la fiche du salarié) : il donne accès à l'application, sans compter dans l'effectif.
 - **Confidentialité** : sur le planning, les salariés voient qui est absent, jamais le motif.
-- **Paie** : absences et paniers repas sont préremplis depuis les demandes acceptées (paniers = jours ouvrés du mois moins les absences) et restent modifiables. Clôturer un mois fige sa saisie et prévient les autres administrateurs.
+- **Paie** : absences et paniers repas sont préremplis depuis les demandes acceptées (paniers = jours ouvrés du mois moins les absences) et restent modifiables. Clôturer un mois fige sa saisie et prévient les autres personnes qui valident les congés.
 
 ## Sécurité
 
@@ -113,6 +116,7 @@ Node.js, Express et la base SQLite intégrée à Node.js. L'interface est en Jav
 ```
 server.js              démarrage, entretien (sauvegarde du jour, comptes des personnes parties)
 src/app.js             assemblage du serveur web ; src/routes/ : une route par écran
+src/seed.js            comptes du premier démarrage ; src/requested-settings.js : réglages livrés, appliqués une fois
 src/requests.js        demandes d'absence ; src/payroll.js : saisie du mois ; src/excel/ : export
 src/mail/              boîte d'envoi, file d'attente et modèles des e-mails
 src/public-address.js  adresse provisoire et passage au domaine

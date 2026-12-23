@@ -22,11 +22,14 @@ function meRoutes(ctx, sessions) {
   const { db, q } = ctx;
   const router = express.Router();
 
+  // Un administrateur qui ne valide pas les congés n'est concerné que par les demandes qu'on lui a adressées, faute d'un autre valideur
+  const isFor = (r, user) => Boolean(user.can_validate) || [r.validator_id, r.backup_validator_id].includes(user.id);
   const pendingFor = (user) =>
     user.role === 'admin'
       ? db
-          .prepare("SELECT COUNT(*) AS n FROM leave_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND r.user_id != ? AND u.active = 1")
-          .get(user.id).n
+          .prepare("SELECT r.* FROM leave_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND r.user_id != ? AND u.active = 1")
+          .all(user.id)
+          .filter((r) => isFor(r, user)).length
       : 0;
 
   // Appelé au démarrage puis régulièrement : répond toujours, même sans connexion.
@@ -77,12 +80,12 @@ function meRoutes(ctx, sessions) {
       const month = today.slice(0, 7);
       const count = (sql) => db.prepare(sql).get().n;
       body.admin = {
-        pending: listPending(ctx, req.user).slice(0, 4),
+        pending: listPending(ctx, req.user).filter((r) => isFor(r, req.user)).slice(0, 4),
         pendingCount: pendingFor(req.user),
         payroll: { month, label: payroll.monthLabel(month), status: payroll.monthStatus(db, month) },
-        mail: { enabled: Boolean(ctx.mailer?.enabled), ...(ctx.queue ? ctx.queue.stats() : {}) },
-        withoutEmail: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND (email IS NULL OR email = '')"),
-        neverConnected: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND must_change_password = 1'),
+        mail: ctx.mailState(),
+        withoutEmail: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND on_planning = 1 AND (email IS NULL OR email = '')"),
+        neverConnected: count('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND on_planning = 1 AND must_change_password = 1'),
         credentialsFile: Boolean(ctx.config.dataDir && fs.existsSync(path.join(ctx.config.dataDir, CREDENTIALS_FILE))),
       };
     }

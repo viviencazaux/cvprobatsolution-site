@@ -6,8 +6,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# salaries.csv est facultatif : il ne sert qu'à créer les comptes au tout premier démarrage
-COPY server.js salaries.csv* ./
+# Facultatifs : salaries.csv crée les comptes au tout premier démarrage, reglages.json contient les réglages demandés à la livraison
+COPY server.js salaries.csv* reglages.json* ./
 COPY src ./src
 COPY public ./public
 

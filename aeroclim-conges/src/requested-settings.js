@@ -1,0 +1,71 @@
+'use strict';
+
+// Réglages demandés à la livraison, lus dans « reglages.json » et appliqués au démarrage, sur une base neuve comme existante.
+// Chacun ne s'applique qu'une fois : ce qui est changé ensuite dans l'application est conservé.
+// Ce fichier contient des identifiants : comme salaries.csv, il n'est pas enregistré dans le code source (voir .gitignore).
+//
+//   hors_effectif : administrateurs qui gardent tous leurs accès, sans valider les congés ni figurer dans le planning et la paie
+//   valideurs     : valideurs présélectionnés pour les salariés, le prioritaire puis le second
+//   boite_envoi   : adresse Gmail qui envoie les messages ; son mot de passe se saisit dans Paramètres
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { transaction } = require('./db');
+const { presetGmail } = require('./mail/mailer');
+
+const FILE_NAME = 'reglages.json';
+
+/** Cherche reglages.json dans le dossier de données puis à côté de l'application. */
+function loadRequestedSettings(dataDir, appDir = path.join(__dirname, '..')) {
+  for (const dir of [dataDir, appDir]) {
+    const file = dir && path.join(dir, FILE_NAME);
+    if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\ufeff/, ''));
+  }
+  return {};
+}
+
+/** Applique ce qui ne l'a pas encore été. Un compte qui n'existe pas encore est traité au démarrage suivant. */
+function applyRequestedSettings(db, requested, { env = process.env } = {}) {
+  const read = db.prepare('SELECT value FROM settings WHERE key = ?');
+  const write = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  const log = db.prepare("INSERT INTO audit_log (user_id, action, details) VALUES (NULL, 'settings_delivered', ?)");
+  const adminNamed = db.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE AND role = 'admin' AND active = 1");
+  const names = (value) => (Array.isArray(value) ? value.map(String) : []);
+  /** Exécute une consigne si sa valeur a changé depuis la dernière fois, puis retient cette valeur. */
+  const once = (key, value, apply) => {
+    if (!value || read.get(key)?.value === value) return;
+    transaction(db, () => {
+      if (apply() === false) return;
+      write.run(key, value);
+      log.run(JSON.stringify({ [key]: value }));
+    });
+  };
+
+  for (const username of names(requested.hors_effectif)) {
+    once(`requested_access_only:${username}`, 'oui', () => {
+      const user = adminNamed.get(username);
+      if (!user) return false;
+      db.prepare('UPDATE users SET can_validate = 0, on_planning = 0 WHERE id = ?').run(user.id);
+    });
+  }
+  const validators = names(requested.valideurs).slice(0, 2);
+  once('requested_validators', validators.join(','), () => {
+    const users = validators.map((username) => adminNamed.get(username));
+    if (!users.every(Boolean)) return false;
+    for (const u of users) db.prepare('UPDATE users SET can_validate = 1 WHERE id = ?').run(u.id);
+    write.run('default_validator_id', String(users[0].id));
+    write.run('default_backup_validator_id', String(users[1]?.id || ''));
+  });
+  once('requested_mailbox', String(requested.boite_envoi || ''), () => presetGmail(db, requested.boite_envoi, env));
+}
+
+/** Lecture et application au démarrage. Un fichier illisible ne bloque jamais l'application. */
+function deliverSettings(db, dataDir) {
+  try {
+    applyRequestedSettings(db, loadRequestedSettings(dataDir));
+  } catch (err) {
+    console.error(`${FILE_NAME} non appliqué : ${err.message}`);
+  }
+}
+
+module.exports = { loadRequestedSettings, applyRequestedSettings, deliverSettings };
