@@ -10,7 +10,7 @@ const { fail } = require('../lib/errors');
 const { isEmail, readText } = require('../lib/text');
 const { transaction } = require('../db');
 const { publicUser } = require('../context');
-const { makeUsername, titleCase } = require('../lib/names');
+const { makeUsername, titleCase, teamName } = require('../lib/names');
 const { sendPasswordLink, linkBase } = require('./auth');
 const { reassignPending } = require('./requests');
 
@@ -36,7 +36,8 @@ function adminUserRoutes(ctx, sessions) {
     if (email && !isEmail(email)) fail(400, 'Adresse e-mail invalide.');
     const hire_date = date('hire_date', "Date d'entrée");
     const role = (body?.role ?? existing?.role) === 'admin' ? 'admin' : 'employee';
-    return { first_name, last_name, email, hire_date, role, on_planning: flag('on_planning', 1), ...readPresence(flag('active', 1), date('departure_date', 'Date de sortie'), existing, hire_date) };
+    const team = teamName(text('team')).slice(0, 40);
+    return { first_name, last_name, email, hire_date, role, team, on_planning: flag('on_planning', 1), ...readPresence(flag('active', 1), date('departure_date', 'Date de sortie'), existing, hire_date) };
   }
 
   /**
@@ -94,10 +95,10 @@ function adminUserRoutes(ctx, sessions) {
     if (q.userByUsername.get(username)) fail(409, `L'identifiant « ${username} » existe déjà.`);
     const info = db
       .prepare(
-        `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password, active, hire_date, departure_date, on_planning)
-         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+        `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password, active, hire_date, departure_date, on_planning, team)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`
       )
-      .run(username, data.first_name, data.last_name, data.email, data.role, hash, data.active, data.hire_date, data.departure_date, data.on_planning);
+      .run(username, data.first_name, data.last_name, data.email, data.role, hash, data.active, data.hire_date, data.departure_date, data.on_planning, data.team);
     const user = q.userById.get(info.lastInsertRowid);
     audit(req.user.id, 'user_created', { id: user.id, username });
     if (user.role === 'admin') announceNewAdmin(user, req.user);
@@ -112,8 +113,8 @@ function adminUserRoutes(ctx, sessions) {
     }
     const newEmail = data.email !== existing.email;
     transaction(db, () => {
-      db.prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, role = ?, hire_date = ?, departure_date = ?, active = ?, on_planning = ? WHERE id = ?').run(
-        data.first_name, data.last_name, data.email, data.role, data.hire_date, data.departure_date, data.active, data.on_planning, existing.id
+      db.prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, role = ?, hire_date = ?, departure_date = ?, active = ?, on_planning = ?, team = ? WHERE id = ?').run(
+        data.first_name, data.last_name, data.email, data.role, data.hire_date, data.departure_date, data.active, data.on_planning, data.team, existing.id
       );
       if (!data.active) sessions.closeAll(existing.id);
       // Une invitation partie à une adresse corrigée depuis ne doit plus ouvrir le compte

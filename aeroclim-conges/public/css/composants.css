@@ -252,3 +252,4 @@ progress { width: 100%; height: 10px; margin: 12px 0; accent-color: var(--rouge)
   .stackable td:empty { display: none; }
   .stackable .end .btn { margin-top: 8px; }
 }
+.team-alert { margin: 0; padding-left: 18px; }

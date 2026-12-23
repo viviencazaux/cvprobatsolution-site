@@ -20,12 +20,12 @@ function seedIfEmpty(db, employees, dataDir, log = console.log) {
     return null;
   }
   const insert = db.prepare(
-    `INSERT INTO users (username, first_name, last_name, email, role, password_hash, must_change_password)
-     VALUES (?, ?, ?, ?, ?, ?, 1)`
+    `INSERT INTO users (username, first_name, last_name, email, role, team, password_hash, must_change_password)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
   );
   const credentials = employees.map((e) => ({ ...e, password: passwords.generate() }));
   transaction(db, () => {
-    for (const e of credentials) insert.run(e.username, e.first_name, e.last_name, e.email, e.role, passwords.hashGenerated(e.password));
+    for (const e of credentials) insert.run(e.username, e.first_name, e.last_name, e.email, e.role, e.team, passwords.hashGenerated(e.password));
   });
 
   if (dataDir) {

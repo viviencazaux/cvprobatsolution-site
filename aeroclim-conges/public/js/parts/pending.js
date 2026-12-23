@@ -6,7 +6,7 @@ import { icon } from '../core/icons.js';
 import { ago, capitalize, period, relativeDay } from '../core/format.js';
 import { fullName, initials, me, typeOf } from '../core/state.js';
 import { alertBox, askConfirm, busy, toast } from '../core/ui.js';
-import { daysOf, people } from './bits.js';
+import { daysOf, people, teamAlert } from './bits.js';
 
 export function pendingCard(r) {
   const mine = r.user_id === me().id;
@@ -17,6 +17,7 @@ export function pendingCard(r) {
     <p class="request-what"><span class="kind" style="--c:${typeOf(r.type).color}">${typeOf(r.type).label}</span><strong>${capitalize(period(r))}</strong><span>${daysOf(r)}, ${relativeDay(r.start_date)}</span></p>
     ${r.comment && html`<blockquote>${r.comment}</blockquote>`}
     ${r.warnings.map((w) => alertBox('warning', html`<p>${w}</p>`))}
+    ${teamAlert(r.team, r.teammates)}
     ${r.others.length > 0 && html`<p class="request-others">${icon('users')}<span>Déjà ${r.others.length > 1 ? 'absents' : 'absent'} pendant cette période : ${people(r.others)}.</span></p>`}
     ${mine
       ? html`<p class="muted small">C'est votre demande : un autre administrateur doit y répondre.</p>`

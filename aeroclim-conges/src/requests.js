@@ -6,7 +6,7 @@ const cal = require('./lib/calendar');
 const leaveTypes = require('./leave-types');
 const { fail } = require('./lib/errors');
 const { readText } = require('./lib/text');
-const { describeRequest } = require('./lib/format');
+const { describePeriod, describeRequest } = require('./lib/format');
 
 /** Vérifie une demande reçue du navigateur et calcule le nombre de jours. */
 function readRequest(db, body) {
@@ -94,7 +94,32 @@ function teamAbsences(db, from, to, { viewer, includePending = false }) {
     });
 }
 
-const REQUEST_COLUMNS = `r.*, u.first_name, u.last_name, u.username,
+/**
+ * Coéquipiers absents en même temps, à la demi-journée près. C'est une alerte : elle ne bloque jamais la demande.
+ * Les demandes encore en attente ne sont signalées qu'aux administrateurs, comme sur le planning.
+ */
+function teammatesAway(db, user, input, { includePending = false } = {}) {
+  if (!user.team) return [];
+  const [bs, be] = halfDayRange(input);
+  return db
+    .prepare(
+      `SELECT r.user_id, r.start_date, r.start_period, r.end_date, r.end_period, r.status, u.first_name || ' ' || u.last_name AS name
+       FROM leave_requests r JOIN users u ON u.id = r.user_id
+       WHERE u.team = ? AND u.id != ? AND u.active = 1 AND u.on_planning = 1 AND r.start_date <= ? AND r.end_date >= ?
+         AND (r.status = 'approved' OR (r.status = 'pending' AND ?)) ORDER BY r.start_date, u.last_name`
+    )
+    .all(user.team, user.id, input.end_date, input.start_date, includePending ? 1 : 0)
+    .filter((r) => {
+      const [as, ae] = halfDayRange(r);
+      return as <= be && bs <= ae;
+    });
+}
+
+/** « Alice BERNARD, absence acceptée du … au … ; Karim PETIT, demande en attente du … au … » */
+const describeTeammates = (list) =>
+  list.map((r) => `${r.name}, ${r.status === 'pending' ? 'demande en attente' : 'absence acceptée'} ${describePeriod(r)}`).join(' ; ');
+
+const REQUEST_COLUMNS = `r.*, u.first_name, u.last_name, u.username, u.team,
   d.first_name || ' ' || d.last_name AS decided_by_name,
   v.first_name || ' ' || v.last_name AS validator_name,
   b.first_name || ' ' || b.last_name AS backup_validator_name,
@@ -112,15 +137,19 @@ function listPending(ctx, viewer) {
        ORDER BY CASE WHEN r.user_id = ? THEN 3 WHEN r.validator_id = ? THEN 0 WHEN r.backup_validator_id = ? THEN 1 ELSE 2 END, r.start_date, r.id`
     )
     .all(viewer.id, viewer.id, viewer.id)
-    .map((r) => ({
-      ...r,
-      warnings: warningsFor(r),
-      others: teamAbsences(db, r.start_date, r.end_date, { viewer })
-        .filter((a) => a.user_id !== r.user_id)
-        .map(({ user_id, name, start_date, end_date }) => ({ user_id, name, start_date, end_date })),
-    }));
+    .map((r) => {
+      const teammates = teammatesAway(db, { id: r.user_id, team: r.team }, r, { includePending: true });
+      return {
+        ...r,
+        warnings: warningsFor(r),
+        teammates,
+        others: teamAbsences(db, r.start_date, r.end_date, { viewer })
+          .filter((a) => a.user_id !== r.user_id && !teammates.some((t) => t.user_id === a.user_id))
+          .map(({ user_id, name, start_date, end_date }) => ({ user_id, name, start_date, end_date })),
+      };
+    });
 }
 
 module.exports = {
-  readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, teamAbsences, listPending, REQUEST_COLUMNS, REQUEST_JOINS,
+  readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, teamAbsences, teammatesAway, describeTeammates, listPending, REQUEST_COLUMNS, REQUEST_JOINS,
 };

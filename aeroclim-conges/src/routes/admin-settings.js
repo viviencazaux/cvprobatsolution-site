@@ -55,7 +55,7 @@ const AUDIT_LABELS = {
   balance_adjustment_deleted: 'Correction de solde supprimée (ancienne version)',
 };
 
-const DELIVERED = { requested_access_only: 'compte retiré du planning et de la paie', requested_validators: 'choix des valideurs', requested_mailbox: "adresse d'envoi" };
+const DELIVERED = { requested_access_only: 'compte retiré du planning et de la paie', requested_validators: 'choix des valideurs', requested_details: 'adresses e-mail et équipes des salariés', requested_mailbox: "adresse d'envoi" };
 
 function adminSettingsRoutes(ctx) {
   const { db, q, mailer, queue, settings, audit, config, fullName } = ctx;

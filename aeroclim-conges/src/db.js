@@ -141,7 +141,7 @@ function openDatabase(file) {
 
 // Mises à jour du schéma pour les bases déjà créées par une version précédente. Aucune donnée n'est perdue :
 // on ajoute seulement ce qui manque, puis on note la version atteinte (PRAGMA user_version).
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** Avant la toute première ouverture par une nouvelle version, garde une copie de la base telle quelle. */
 function keepPreviousVersion(db, file) {
@@ -166,6 +166,7 @@ function migrate(db) {
   addColumn('leave_requests', 'batch_id', 'TEXT');
   addColumn('users', 'on_planning', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('users', 'can_validate', 'INTEGER NOT NULL DEFAULT 1'); // ne concerne que les administrateurs
+  addColumn('users', 'team', "TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'last_login_at', 'TEXT');
   addColumn('users', 'departure_date', 'TEXT');
   addColumn('users', 'weak_password', 'INTEGER NOT NULL DEFAULT 0');

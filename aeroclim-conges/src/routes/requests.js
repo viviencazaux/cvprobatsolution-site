@@ -10,7 +10,7 @@ const { createLimiter } = require('../lib/rate-limit');
 const { fail } = require('../lib/errors');
 const { describeRequest, describePeriod, frDays, typeLabel } = require('../lib/format');
 const { requireAuth, requireActivated } = require('../session');
-const { readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, teamAbsences, REQUEST_COLUMNS, REQUEST_JOINS } = require('../requests');
+const { readRequest, findOverlap, overlapMessage, warningsFor, insertRequest, teamAbsences, teammatesAway, describeTeammates, REQUEST_COLUMNS, REQUEST_JOINS } = require('../requests');
 
 const unitLabel = (unit) => (unit === 'ouvrables' ? 'ouvrables' : 'ouvrés');
 
@@ -32,26 +32,29 @@ function announceRequest(ctx, user, request, primary, backup) {
   const what = describeRequest(request);
   const rows = mailRows(db, request);
   const comment = request.comment ? ` Commentaire : « ${request.comment} »` : '';
+  const away = teammatesAway(db, user, request, { includePending: true });
+  const alert = away.length ? ` Attention, même équipe (${user.team}) : ${describeTeammates(away)}.` : '';
+  const alertRow = [`Alerte équipe ${user.team}`, describeTeammates(away)];
   notify(primary, {
-    message: `${name} demande : ${what}. À valider en priorité par vous.${comment}`,
+    message: `${name} demande : ${what}. À valider en priorité par vous.${alert}${comment}`,
     link: '#/admin/demandes',
     subject: `À valider : congés de ${name}`,
     mail: {
       title: `Demande de ${name} à valider`,
       paragraphs: [`${name} vient de poser une demande. Vous êtes la personne choisie en priorité pour y répondre.`],
-      rows: [['Salarié', name], ...rows, ['Second valideur', backup ? fullName(backup) : '']],
+      rows: [['Salarié', name], alertRow, ...rows, ['Second valideur', backup ? fullName(backup) : '']],
       buttonLabel: 'Répondre à la demande',
     },
   });
   if (backup) {
     notify(backup, {
-      message: `${name} demande : ${what}. ${fullName(primary)} répond en priorité, vous êtes second valideur.${comment}`,
+      message: `${name} demande : ${what}. ${fullName(primary)} répond en priorité, vous êtes second valideur.${alert}${comment}`,
       link: '#/admin/demandes',
       subject: `Pour information : congés de ${name} (second valideur)`,
       mail: {
         title: `Demande de ${name}`,
         paragraphs: [`${name} vient de poser une demande. ${fullName(primary)} doit y répondre en priorité ; vous pouvez le faire en cas d'absence.`],
-        rows: [['Salarié', name], ...rows, ['Valideur prioritaire', fullName(primary)]],
+        rows: [['Salarié', name], alertRow, ...rows, ['Valideur prioritaire', fullName(primary)]],
         buttonLabel: 'Voir la demande',
       },
     });
@@ -183,12 +186,16 @@ function requestRoutes(ctx) {
     if (!target) fail(404, 'Salarié introuvable.');
     const input = readRequest(db, req.body);
     const overlap = req.body?.ignore_overlap ? null : findOverlap(db, target.id, input);
-    const colleagues = teamAbsences(db, input.start_date, input.end_date, { viewer: req.user }).filter((a) => a.user_id !== target.id);
+    // Saisie pour plusieurs personnes à la fois (fermeture…) : l'alerte d'équipe n'a pas de sens
+    const teammates = req.body?.ignore_overlap ? [] : teammatesAway(db, target, input, { includePending: isAdmin });
+    const colleagues = teamAbsences(db, input.start_date, input.end_date, { viewer: req.user }).filter((a) => a.user_id !== target.id && !teammates.some((t) => t.user_id === a.user_id));
     res.json({
       days: input.days,
       unit: input.unit,
       blocking: Boolean(overlap),
       warnings: [...(overlap ? [overlapMessage(overlap)] : []), ...warningsFor(input)],
+      team: target.team,
+      teammates,
       colleagues: colleagues.map(({ user_id, name, start_date, end_date }) => ({ user_id, name, start_date, end_date })),
     });
   });

@@ -83,7 +83,7 @@ test('identifiants prenom.nom', () => {
 test('liste des salariés : colonnes, rôles, valideurs, doublons, fichier enregistré par Excel', () => {
   const list = parseEmployees('Nom;Prénom;E-mail;Rôle;Valideur\r\nMARTIN;élodie;e.martin@example.test;Administrateur;1\r\nMARTIN;Élodie;;;\r\nLOPEZ;Ana;pas-une-adresse;Salarié;\r\n;;;;\r\n');
   assert.equal(list.length, 2);
-  assert.deepEqual(list[0], { last_name: 'MARTIN', first_name: 'Élodie', username: 'elodie.martin', email: 'e.martin@example.test', role: 'admin', validatorRank: 1 });
+  assert.deepEqual(list[0], { last_name: 'MARTIN', first_name: 'Élodie', username: 'elodie.martin', email: 'e.martin@example.test', role: 'admin', team: '', validatorRank: 1 });
   assert.equal(list[1].email, null);
   assert.equal(parseEmployees('nom,prenom\nDUPONT,Luc').length, 1);
   assert.throws(() => parseEmployees('Prénom;Âge\nLuc;30'), /colonnes/);

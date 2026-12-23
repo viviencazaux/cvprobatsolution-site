@@ -23,6 +23,9 @@ function titleCase(str) {
     .replace(/(^|[\s'’-])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
 }
 
+/** Nom d'équipe : toujours écrit pareil, pour que « Travaux 5 » et « TRAVAUX  5 » soient la même équipe. */
+const teamName = (str) => String(str || '').trim().replace(/\s+/g, ' ').toUpperCase();
+
 const fullName = (u) => (u ? `${u.first_name} ${u.last_name}` : '');
 
-module.exports = { slug, makeUsername, titleCase, fullName };
+module.exports = { slug, makeUsername, titleCase, teamName, fullName };

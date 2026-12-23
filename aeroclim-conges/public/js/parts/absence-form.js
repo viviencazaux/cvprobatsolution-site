@@ -7,7 +7,7 @@ import { fold, num, period, plural, unitName } from '../core/format.js';
 import { enabledTypes, me, typeOf } from '../core/state.js';
 import { alertBox, busy } from '../core/ui.js';
 import { clearCalendarCache, createCalendar } from './calendar.js';
-import { keepDistinct, people as nameList } from './bits.js';
+import { keepDistinct, people as nameList, teamAlert } from './bits.js';
 
 /**
  * @param {HTMLElement} root
@@ -188,6 +188,7 @@ export async function mountAbsenceForm(root, { mode, employees = [], selected = 
         ${preview && html`<p class="sum-days"><b>${num(preview.days)}</b> <span>${plural(preview.days, 'jour')} ${unitName(preview.unit, preview.days)}<small>${preview.unit === 'ouvrables' ? 'du lundi au samedi, sans les jours fériés' : 'du lundi au vendredi, sans les jours fériés'}</small></span></p>`}
         ${error && alertBox('error', html`<p>${error}</p>`)}
         ${preview?.warnings.map((w) => alertBox(preview.blocking ? 'error' : 'warning', html`<p>${w}</p>`))}
+        ${preview && teamAlert(preview.team, preview.teammates, admin || preview.blocking ? '' : 'Vous pouvez quand même envoyer votre demande : la personne qui valide verra cette alerte.')}
         ${preview && others.length > 0 && html`<p class="sum-others">${icon('users')}<span>Déjà ${others.length > 1 ? 'absents' : 'absent'} pendant cette période : ${nameList(others)}.</span></p>`}`
     );
     submit.disabled = !preview || preview.blocking || (admin && !chosen.size);

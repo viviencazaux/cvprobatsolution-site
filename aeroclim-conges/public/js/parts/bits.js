@@ -2,8 +2,9 @@
 
 import { html } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { num, plural, unitName, capitalize } from '../core/format.js';
+import { num, period, plural, unitName, capitalize } from '../core/format.js';
 import { state, types, typeOf } from '../core/state.js';
+import { alertBox } from '../core/ui.js';
 
 export const STATUS = {
   pending: { label: 'En attente', icon: 'clock' },
@@ -54,6 +55,11 @@ export function keepDistinct(first, second) {
   [...second.options].forEach((o) => (o.disabled = Boolean(o.value) && o.value === first.value));
   if (second.value && second.value === first.value) second.value = [...second.options].find((o) => o.value && !o.disabled)?.value || '';
 }
+
+/** Alerte : une autre personne de l'équipe est absente en même temps. Elle informe, sans bloquer. */
+export const teamAlert = (team, list, note = '') =>
+  list?.length > 0 && alertBox('warning', html`<p><strong>${new Set(list.map((t) => t.user_id)).size > 1 ? 'Des coéquipiers sont absents' : 'Un coéquipier est absent'} en même temps (${team})</strong></p>
+    <ul class="team-alert">${list.map((t) => html`<li>${t.name} : ${period(t)}${t.status === 'pending' && ', demande en attente'}</li>`)}</ul>${note && html`<p>${note}</p>`}`);
 
 export const people = (list, max = 6) => {
   const names = [...new Set(list.map((p) => p.name))];

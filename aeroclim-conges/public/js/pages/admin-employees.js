@@ -16,9 +16,12 @@ const FILTERS = {
   '': ['Tous les salariés', isStaff],
   'sans-email': ['Sans adresse e-mail', (u) => isStaff(u) && !u.email],
   'jamais-connectes': ['Jamais connectés', (u) => isStaff(u) && u.must_change_password],
+  'sans-equipe': ['Sans équipe', (u) => isStaff(u) && !u.team],
   administrateurs: ['Administrateurs', (u) => u.active && u.role === 'admin'],
   desactives: ['Comptes désactivés', (u) => !u.active],
 };
+/** Équipes existantes, dans l'ordre : « TRAVAUX 2 » avant « TRAVAUX 10 ». */
+const teamsOf = (users) => [...new Set(users.filter(isStaff).map((u) => u.team).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
 const totals = (u) => {
   const c = u.counters.byType;
   const others = Object.entries(c).filter(([k]) => k !== 'cp').map(([, v]) => v);
@@ -42,13 +45,19 @@ export async function render(root, { query }) {
   const thisYear = Number(today().slice(0, 4));
   const filter = state.employeesFilter;
   if (query.has('filtre')) Object.assign(filter, { only: query.get('filtre'), search: '' });
-  if (!FILTERS[filter.only]) filter.only = '';
   let users = [];
   const year = () => state.year || thisYear;
   const load = async () => {
     users = await api.get(`/admin/users?year=${year()}`);
   };
   await load();
+  const inFilter = (u) => (filter.only.startsWith('equipe:') ? isStaff(u) && u.team === filter.only.slice(7) : FILTERS[filter.only][1](u));
+  const drawFilter = () => {
+    const teams = teamsOf(users);
+    if (!FILTERS[filter.only] && !teams.includes(filter.only.replace(/^equipe:/, ''))) filter.only = '';
+    const option = (value, label) => html`<option value="${value}" ${filter.only === value && html`selected`}>${label}</option>`;
+    mount($('#only', root), html`${Object.entries(FILTERS).map(([k, [label]]) => option(k, label))}${teams.length > 0 && html`<optgroup label="Équipes">${teams.map((t) => option(`equipe:${t}`, t))}</optgroup>`}`);
+  };
 
   mount(
     root,
@@ -56,8 +65,8 @@ export async function render(root, { query }) {
         <button type="button" class="btn btn-ghost" id="invite">${icon('mail')}Inviter par e-mail</button>
         <button type="button" class="btn btn-primary" id="add">${icon('userAdd')}Ajouter un salarié</button></div></header>
       <section class="card"><div id="summary"></div>
-        <div class="toolbar"><div class="input-wrap input-search">${icon('search')}<input type="search" id="search" value="${filter.search}" placeholder="Nom, identifiant ou adresse" aria-label="Chercher un salarié"></div>
-          <select id="only" aria-label="Afficher">${Object.entries(FILTERS).map(([k, [label]]) => html`<option value="${k}" ${filter.only === k && html`selected`}>${label}</option>`)}</select>
+        <div class="toolbar"><div class="input-wrap input-search">${icon('search')}<input type="search" id="search" value="${filter.search}" placeholder="Nom, équipe ou adresse" aria-label="Chercher un salarié"></div>
+          <select id="only" aria-label="Afficher"></select>
           <span class="spacer"></span><label class="inline">Jours posés en <select id="year">${yearOptions(year(), thisYear)}</select></label></div>
         <div id="rows"></div></section>`
   );
@@ -71,13 +80,13 @@ export async function render(root, { query }) {
 
   function drawRows() {
     const q = fold(filter.search);
-    const matches = (u) => !q || fold(`${u.last_name} ${u.first_name} ${u.last_name} ${u.username} ${u.email}`).includes(q);
-    const list = users.filter((u) => FILTERS[filter.only][1](u) && matches(u));
+    const matches = (u) => !q || fold(`${u.last_name} ${u.first_name} ${u.last_name} ${u.username} ${u.email} ${u.team}`).includes(q);
+    const list = users.filter((u) => inFilter(u) && matches(u));
     const outside = filter.only ? [] : users.filter((u) => u.active && !u.on_planning && matches(u));
     const table = (rows, { staff = true } = {}) =>
       html`<table class="table stackable employees"><thead><tr><th>${staff ? 'Salarié' : 'Compte'}</th><th>Adresse e-mail</th>${staff && html`<th class="num">CP pris</th><th class="num">CP à venir</th><th class="num">Autres absences</th><th class="num">En attente</th>`}<th></th></tr></thead><tbody>${rows.map((u) => {
         const t = totals(u);
-        return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${standing(u)}</small></span></button></td>
+        return html`<tr data-id="${u.id}" class="${!u.active && 'is-off'}"><td><button type="button" class="person" data-open><i class="avatar" aria-hidden="true">${initials(u)}</i><span><strong>${u.last_name} ${u.first_name}</strong><small class="muted">${u.username}${u.team && ` · ${u.team}`}${standing(u)}</small></span></button></td>
           <td data-label="E-mail"><span class="mail-cell"><input type="email" data-email value="${u.email || ''}" placeholder="Ajouter une adresse" aria-label="Adresse e-mail de ${fullName(u)}" autocomplete="off" spellcheck="false" class="${!u.email && 'is-missing'}"><i class="mail-state" aria-hidden="true"></i></span></td>
           ${staff && html`<td class="num" data-label="CP pris">${cell(t.cp)}</td><td class="num" data-label="CP à venir">${cell(t.next)}</td><td class="num" data-label="Autres absences">${cell(t.other)}</td><td class="num" data-label="En attente">${cell(t.pending)}</td>`}
           <td class="end"><button type="button" class="btn btn-ghost btn-sm" data-open>Ouvrir</button></td></tr>`;
@@ -89,6 +98,7 @@ export async function render(root, { query }) {
     );
   }
   const redraw = () => {
+    drawFilter();
     drawSummary();
     drawRows();
   };
@@ -160,6 +170,7 @@ export async function render(root, { query }) {
     <div class="dates"><div class="field"><label for="u-last">Nom</label><input id="u-last" name="last_name" value="${u?.last_name || ''}" required></div>
       <div class="field"><label for="u-first">Prénom</label><input id="u-first" name="first_name" value="${u?.first_name || ''}" required></div></div>
     <div class="field"><label for="u-email">Adresse e-mail</label><input id="u-email" name="email" type="email" value="${u?.email || ''}" placeholder="pour les notifications et la première connexion"></div>
+    <div class="field"><label for="u-team">Équipe</label><input id="u-team" name="team" value="${u?.team || ''}" maxlength="40" list="u-teams" autocomplete="off" placeholder="exemple : TRAVAUX 5"><datalist id="u-teams">${teamsOf(users).map((t) => html`<option value="${t}"></option>`)}</datalist><p class="field-help">Si une autre personne de l'équipe est absente en même temps, une alerte s'affiche. La demande reste possible.</p></div>
     <div class="field"><label for="u-role">Accès</label><select id="u-role" name="role"><option value="employee">Salarié</option><option value="admin" ${u?.role === 'admin' && html`selected`}>Administrateur</option></select>${u?.role === 'admin' && html`<p class="field-help">${u.can_validate ? 'Valide les demandes de congés.' : 'Ne valide pas les demandes de congés.'} Ce choix se fait dans <a href="#/admin/parametres?section=conges">Paramètres</a>.</p>`}</div>
     <div class="dates"><div class="field"><label for="u-hire">Date d'entrée</label><input id="u-hire" name="hire_date" type="date" value="${u?.hire_date || ''}"></div>
       <div class="field"><label for="u-leave">Date de sortie</label><input id="u-leave" name="departure_date" type="date" value="${u?.departure_date || ''}"></div></div>

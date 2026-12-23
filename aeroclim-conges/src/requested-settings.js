@@ -6,12 +6,14 @@
 //
 //   hors_effectif : comptes qui gardent leurs accès, sans valider les congés ni figurer dans le planning et la paie
 //   valideurs     : qui valide les congés, le prioritaire puis le second ; les autres administrateurs ne sont plus proposés
+//   maj_fiches    : date de la liste salaries.csv dont on reprend les adresses e-mail et les équipes pour les comptes existants
 //   boite_envoi   : adresse Gmail qui envoie les messages ; son mot de passe se saisit dans Paramètres
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { transaction } = require('./db');
 const { presetGmail } = require('./mail/mailer');
+const { loadEmployees } = require('./employees-file');
 
 const FILE_NAME = 'reglages.json';
 
@@ -28,7 +30,7 @@ function loadRequestedSettings(dataDir, appDir = path.join(__dirname, '..')) {
 const words = (username) => [...new Set(username.toLowerCase().split(/[.\s-]+/))].sort().join(' ');
 
 /** Applique ce qui ne l'a pas encore été. Un compte qui n'existe pas encore est traité au démarrage suivant. */
-function applyRequestedSettings(db, requested, { env = process.env } = {}) {
+function applyRequestedSettings(db, requested, { env = process.env, employees = [] } = {}) {
   const read = db.prepare('SELECT value FROM settings WHERE key = ?');
   const write = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
   const log = db.prepare("INSERT INTO audit_log (user_id, action, details) VALUES (NULL, 'settings_delivered', ?)");
@@ -60,13 +62,26 @@ function applyRequestedSettings(db, requested, { env = process.env } = {}) {
     write.run('default_validator_id', String(users[0].id));
     write.run('default_backup_validator_id', String(users[1]?.id || ''));
   });
+  once('requested_details', String(requested.maj_fiches || ''), () => {
+    if (!employees.length) return false;
+    const accounts = db.prepare('SELECT id, username, email, team FROM users').all();
+    for (const e of employees) {
+      const user = accounts.find((u) => u.username === e.username) || accounts.find((u) => words(u.username) === words(e.username));
+      if (!user) continue;
+      // Une case vide dans la liste n'efface rien
+      const email = e.email || user.email;
+      db.prepare('UPDATE users SET email = ?, team = ? WHERE id = ?').run(email, e.team || user.team, user.id);
+      // Un lien de mot de passe parti à l'ancienne adresse ne doit plus fonctionner
+      if (email !== user.email) db.prepare('DELETE FROM password_tokens WHERE user_id = ?').run(user.id);
+    }
+  });
   once('requested_mailbox', String(requested.boite_envoi || ''), () => presetGmail(db, requested.boite_envoi, env));
 }
 
 /** Lecture et application au démarrage. Un fichier illisible ne bloque jamais l'application. */
 function deliverSettings(db, dataDir) {
   try {
-    applyRequestedSettings(db, loadRequestedSettings(dataDir));
+    applyRequestedSettings(db, loadRequestedSettings(dataDir), { employees: loadEmployees(dataDir) });
   } catch (err) {
     console.error(`${FILE_NAME} non appliqué : ${err.message}`);
   }

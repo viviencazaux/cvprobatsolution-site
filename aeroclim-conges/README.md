@@ -19,7 +19,7 @@ Au tout premier démarrage, un compte est créé pour chaque personne de `salari
 | `demarrer-windows.bat` | Démarre l'application sur ce poste |
 | `creer-admin-windows.bat` | Crée un administrateur, ou lui redonne un mot de passe |
 | `mettre-en-ligne-windows.bat` | Installe ou met à jour l'application sur le serveur |
-| `salaries.csv` | Liste de départ : `Nom;Prénom;E-mail;Rôle;Valideur` (absente du dépôt, car nominative) |
+| `salaries.csv` | Liste de départ : `Nom;Prénom;E-mail;Rôle;Valideur;Équipe` (absente du dépôt, car nominative) |
 | `reglages.json` | Facultatif : réglages appliqués **une seule fois** au démarrage (voir `src/requested-settings.js`). Ce qui est changé ensuite dans l'application est conservé. Absent du dépôt, comme `salaries.csv` |
 | `data/` | Base de données et sauvegardes : **à ne jamais supprimer** |
 
@@ -101,6 +101,7 @@ sudo docker compose start conges
 - **Autres absences** (maladie, événement familial, sans solde, absence exceptionnelle) : en jours ouvrés. Les RTT sont désactivés, et réactivables dans Paramètres.
 - **Validation** : dans **Paramètres > Congés et valideurs**, on coche les administrateurs qui valident les demandes, et on choisit le valideur prioritaire et le second présélectionnés. Le salarié peut en changer dans sa demande. Les deux sont prévenus et l'un ou l'autre peut répondre. Personne ne valide sa propre demande.
 - **Administrateur qui ne valide pas** : il garde tous ses accès, sans être proposé aux salariés ni prévenu des demandes. Une demande en attente qui lui était adressée passe aux valideurs habituels.
+- **Équipes** (fiche du salarié) : quand une autre personne de l'équipe est absente en même temps, une alerte s'affiche pour le salarié et pour les valideurs, à l'écran et par e-mail. Elle ne bloque jamais la demande. Le salarié ne voit que les absences acceptées ; les valideurs voient aussi les demandes en attente.
 - **Compte retiré du planning et de la paie** (case à décocher dans la fiche du salarié) : il donne accès à l'application, sans compter dans l'effectif.
 - **Confidentialité** : sur le planning, les salariés voient qui est absent, jamais le motif.
 - **Paie** : absences et paniers repas sont préremplis depuis les demandes acceptées (paniers = jours ouvrés du mois moins les absences) et restent modifiables. Clôturer un mois fige sa saisie et prévient les autres personnes qui valident les congés.

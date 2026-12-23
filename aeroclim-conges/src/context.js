@@ -141,6 +141,7 @@ function publicUser(u) {
     weak_password: Boolean(u.weak_password),
     hire_date: u.hire_date,
     departure_date: u.departure_date,
+    team: u.team,
     on_planning: Boolean(u.on_planning),
     can_validate: u.role === 'admin' && Boolean(u.can_validate),
     last_login_at: u.last_login_at,

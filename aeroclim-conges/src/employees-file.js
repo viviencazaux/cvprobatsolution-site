@@ -3,13 +3,14 @@
 // Liste initiale des salariés, lue dans le fichier « salaries.csv ».
 // Ce fichier contient des données personnelles : il n'est pas enregistré dans le code source (voir .gitignore).
 //
-// Colonnes (séparées par des points-virgules) : Nom ; Prénom ; E-mail ; Rôle ; Valideur
+// Colonnes (séparées par des points-virgules) : Nom ; Prénom ; E-mail ; Rôle ; Valideur ; Équipe
 //   Rôle     : « Administrateur » ou « Salarié » (par défaut)
 //   Valideur : 1 = valideur prioritaire proposé par défaut, 2 = second valideur
+//   Équipe   : une alerte signale les absences en même temps qu'une autre personne de l'équipe
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { makeUsername, titleCase, slug } = require('./lib/names');
+const { makeUsername, titleCase, teamName, slug } = require('./lib/names');
 const { isEmail } = require('./lib/text');
 
 const FILE_NAME = 'salaries.csv';
@@ -31,7 +32,7 @@ function parseEmployees(text) {
   const cells = (l) => l.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, '$1').trim());
   const header = cells(rows[0]).map(slug);
   const col = (...names) => header.findIndex((h) => names.includes(h));
-  const idx = { last: col('nom'), first: col('prenom'), email: col('e-mail', 'email', 'mail', 'adresse-e-mail'), role: col('role'), rank: col('valideur') };
+  const idx = { last: col('nom'), first: col('prenom'), email: col('e-mail', 'email', 'mail', 'adresse-e-mail'), role: col('role'), rank: col('valideur'), team: col('equipe', 'equipes') };
   if (idx.last === -1 || idx.first === -1) throw new Error('Le fichier salaries.csv doit avoir les colonnes « Nom » et « Prénom ».');
   const get = (c, i) => (i === -1 ? '' : c[i] || '');
   const list = [];
@@ -51,6 +52,7 @@ function parseEmployees(text) {
       username,
       email: isEmail(email) ? email : null,
       role: /^admin/i.test(get(c, idx.role)) ? 'admin' : 'employee',
+      team: teamName(get(c, idx.team)),
       validatorRank: Number(get(c, idx.rank)) || null,
     });
   }
