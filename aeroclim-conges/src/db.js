@@ -133,6 +133,7 @@ function openDatabase(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  keepPreviousVersion(db, file);
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -141,6 +142,16 @@ function openDatabase(file) {
 // Mises à jour du schéma pour les bases déjà créées par une version précédente. Aucune donnée n'est perdue :
 // on ajoute seulement ce qui manque, puis on note la version atteinte (PRAGMA user_version).
 const SCHEMA_VERSION = 2;
+
+/** Avant la toute première ouverture par une nouvelle version, garde une copie de la base telle quelle. */
+function keepPreviousVersion(db, file) {
+  if (file === ':memory:' || db.prepare('PRAGMA user_version').get().user_version >= SCHEMA_VERSION) return;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()) return;
+  const copy = path.join(path.dirname(file), 'sauvegardes', `avant-version-${SCHEMA_VERSION}.db`);
+  if (fs.existsSync(copy)) return;
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  db.prepare('VACUUM INTO ?').run(copy);
+}
 
 function migrate(db) {
   const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);

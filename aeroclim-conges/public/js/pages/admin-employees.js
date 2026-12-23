@@ -259,7 +259,7 @@ export async function render(root, { query }) {
     }
     const ok = await askConfirm({
       title: `Inviter ${count(ready.length, 'salarié')} ?`,
-      body: html`<p>${ready.length === 1 ? `${fullName(ready[0])} recevra` : "Toutes les personnes jamais connectées recevront"} un e-mail avec un lien, valable 48 heures, pour créer son mot de passe.</p>${without > 0 && html`<p class="muted">${count(without, 'autre personne', 'autres personnes')} sans adresse ne ${plural(without, 'recevra', 'recevront')} rien.</p>`}`,
+      body: html`<p>${ready.length === 1 ? `${fullName(ready[0])} ne s'est jamais connecté et recevra un e-mail avec un lien, valable 48 heures, pour créer son mot de passe.` : 'Ces personnes ne se sont jamais connectées. Elles recevront un e-mail avec un lien, valable 48 heures, pour créer leur mot de passe.'}</p>${without > 0 && html`<p class="muted">${count(without, 'autre personne', 'autres personnes')} ne ${plural(without, 'recevra', 'recevront')} rien, faute d'adresse e-mail.</p>`}`,
       confirmLabel: 'Envoyer les invitations',
     });
     if (!ok) return;

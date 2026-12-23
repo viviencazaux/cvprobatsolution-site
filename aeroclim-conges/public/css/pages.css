@@ -410,7 +410,7 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 @media print {
   @page { size: A4 landscape; margin: 9mm; }
   body { background: #fff; font-size: 9pt; }
-  .side, .bar, .tabbar, .no-print, #toasts, .page-head { display: none !important; }
+  .side, .bar, .tabbar, .skip, .no-print, #toasts, .page-head { display: none !important; }
   .print-only { display: block; margin-bottom: 8px; }
   .shell { display: block; }
   .page { padding: 0; max-width: none; }
@@ -418,11 +418,12 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
   .plan-scroll { overflow: visible; max-height: none; border: 0; }
   .plan { min-width: 0; }
   .plan-row { grid-template-columns: 38mm minmax(0, 1fr); break-inside: avoid; }
-  .plan-track { height: 4.1mm; }
-  .plan-name { font-size: 7.5pt; padding: 0 4px; position: static; }
+  .plan-track { height: 3.55mm; }
+  .plan-name { font-size: 7.5pt; line-height: 3.55mm; padding: 0 4px; position: static; }
   .plan-header, .plan-total { position: static; }
   .plan-heads span { min-height: 6mm; font-size: 7.5pt; }
   .plan-heads small { font-size: 6.5pt; }
-  .bar-abs { height: 3.2mm; line-height: 3.2mm; font-size: 6.5pt; border-radius: 1mm; }
+  .bar-abs { height: 2.9mm; line-height: 2.9mm; font-size: 6pt; border-radius: .8mm; }
+  .legend { margin-top: 6px; font-size: 8pt; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }

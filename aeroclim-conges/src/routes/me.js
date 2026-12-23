@@ -98,9 +98,10 @@ function meRoutes(ctx, sessions) {
   router.post('/me/password', requireAuth, (req, res) => {
     const current = String(req.body?.current || '').slice(0, 200);
     const next = String(req.body?.password || '');
-    if (!passwords.verify(current, req.user.password_hash)) fail(400, 'Le mot de passe actuel est incorrect.');
+    // À la première connexion, le mot de passe provisoire vient d'être saisi : on ne le redemande pas
+    if (!req.user.must_change_password && !passwords.verify(current, req.user.password_hash)) fail(400, 'Le mot de passe actuel est incorrect.');
     passwords.checkRules(next, req.user);
-    if (next === current) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
+    if (passwords.verify(next, req.user.password_hash)) fail(400, "Le nouveau mot de passe doit être différent de l'ancien.");
     db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(passwords.hash(next), req.user.id);
     sessions.closeOthers(req);
     ctx.audit(req.user.id, 'password_changed');

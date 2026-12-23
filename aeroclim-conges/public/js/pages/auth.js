@@ -88,7 +88,7 @@ export function renderFirstPassword(onDone) {
     html`<div id="auth-message" aria-live="polite"></div>
       <p class="auth-lead">Votre mot de passe actuel est provisoire. Choisissez le vôtre pour ouvrir l'application.</p>
       <form id="first" class="stack">
-        ${passwordField({ id: 'current', name: 'current', label: 'Mot de passe provisoire', autocomplete: 'current-password' })}
+        <input type="text" name="username" value="${me().username}" autocomplete="username" hidden>
         ${newPasswordFields()}
         <button class="btn btn-primary btn-lg" type="submit">Enregistrer mon mot de passe</button>
       </form>

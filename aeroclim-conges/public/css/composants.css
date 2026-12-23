@@ -195,6 +195,7 @@ dl.howto dd + dt { margin-top: 8px; }
 .credentials dt { font-size: 13.5px; color: var(--encre-2); }
 .credentials dd { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; user-select: all; }
 .credentials dd + dt { margin-top: 10px; }
+.credentials + p { margin-top: 12px; }
 progress { width: 100%; height: 10px; margin: 12px 0; accent-color: var(--rouge); }
 
 /* ---------- Panneaux rattachés à un bouton ---------- */

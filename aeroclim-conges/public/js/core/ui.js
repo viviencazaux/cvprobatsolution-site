@@ -39,7 +39,8 @@ export function openDialog({ title, body, foot = '', kind = 'modal', wide = fals
   });
   d.addEventListener('close', () => d.remove());
   d.showModal();
-  // Place le curseur dans le premier champ plutôt que sur la croix
+  // Place le curseur dans le premier champ plutôt que sur la croix (sauf dans un volet, qui se lit d'abord)
+  if (kind === 'drawer') return d;
   const first = $('[autofocus], .dialog-body input:not([type=hidden]):not([type=checkbox]), .dialog-body select, .dialog-body textarea, .dialog-foot .btn-primary', d);
   if (first && !matchMedia('(pointer: coarse)').matches) first.focus();
   return d;

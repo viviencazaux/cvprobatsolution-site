@@ -9,7 +9,10 @@ const ExcelJS = require('exceljs');
 const LOGO_FILE = path.join(__dirname, '..', '..', 'public', 'img', 'logo.png');
 const C = { red: 'FFCD2B29', yellow: 'FFFBED4E', black: 'FF1E1D1B', green: 'FF1B7A43', grey: 'FF55606A', line: 'FFD9E2E7', stripe: 'FFF5F8FA' };
 const HEADER_ROW = 5;
+const FONT = { name: 'Calibri', size: 11 };
 
+/** Affiche un tiret à la place des zéros : la cellule vaut toujours 0, mais les vraies valeurs ressortent. */
+const quietZero = (format) => `${format};-${format};"–"`;
 const solid = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 
 /**
@@ -34,7 +37,7 @@ async function buildSheet({ sheetName, title, subtitle, subtitleColor = C.grey, 
   ws.mergeCells(1, titleCol, 1, lastCol);
   const t = ws.getCell(1, titleCol);
   t.value = title;
-  t.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
+  t.font = { ...FONT, bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
   t.fill = solid(C.red);
   t.alignment = { vertical: 'middle', indent: 1 };
   ws.getRow(1).height = 28;
@@ -45,17 +48,17 @@ async function buildSheet({ sheetName, title, subtitle, subtitleColor = C.grey, 
   }
   ws.mergeCells(2, titleCol, 2, lastCol);
   ws.getCell(2, titleCol).value = subtitle;
-  ws.getCell(2, titleCol).font = { bold: true, color: { argb: subtitleColor } };
+  ws.getCell(2, titleCol).font = { ...FONT, bold: true, color: { argb: subtitleColor } };
   ws.mergeCells(3, titleCol, 3, lastCol);
   ws.getCell(3, titleCol).value = `Exporté le ${new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}`;
-  ws.getCell(3, titleCol).font = { size: 9, color: { argb: C.grey } };
+  ws.getCell(3, titleCol).font = { ...FONT, size: 9, color: { argb: C.grey } };
 
   const header = ws.getRow(HEADER_ROW);
   header.height = 46;
   columns.forEach((c, i) => {
     const cell = header.getCell(i + 1);
     cell.value = c.header;
-    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.font = { ...FONT, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = solid(C.black);
     cell.alignment = { wrapText: true, vertical: 'middle', horizontal: c.num ? 'center' : 'left' };
     cell.border = { bottom: { style: 'medium', color: { argb: C.red } } };
@@ -68,12 +71,12 @@ async function buildSheet({ sheetName, title, subtitle, subtitleColor = C.grey, 
       const cell = line.getCell(i + 1);
       const v = row[c.key];
       cell.value = c.num ? (v === null || v === undefined ? null : Number(v)) : (v ?? '');
-      if (c.num) cell.numFmt = c.num;
+      if (c.num) cell.numFmt = quietZero(c.num);
+      cell.font = i === 0 ? { ...FONT, bold: true } : FONT;
       cell.alignment = { horizontal: c.num ? 'center' : 'left', vertical: 'top', wrapText: Boolean(c.wrap) };
       cell.border = { bottom: { style: 'thin', color: { argb: C.line } } };
       if (r % 2 === 1) cell.fill = solid(C.stripe);
     });
-    line.getCell(1).font = { bold: true };
     r++;
   }
 
@@ -87,10 +90,10 @@ async function buildSheet({ sheetName, title, subtitle, subtitleColor = C.grey, 
         // La valeur calculée est fournie avec la formule : elle s'affiche même dans les aperçus qui ne recalculent pas.
         const sum = Math.round(rows.reduce((s, row) => s + Number(row[c.key] || 0), 0) * 100) / 100;
         cell.value = { formula: `SUM(${letter}${HEADER_ROW + 1}:${letter}${r - 1})`, result: sum };
-        cell.numFmt = c.num;
+        cell.numFmt = quietZero(c.num);
         cell.alignment = { horizontal: 'center' };
       }
-      cell.font = { bold: true };
+      cell.font = { ...FONT, bold: true };
       cell.fill = solid(C.yellow);
       cell.border = { top: { style: 'medium', color: { argb: C.black } } };
     });
