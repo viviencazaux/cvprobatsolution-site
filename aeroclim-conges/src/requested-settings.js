@@ -7,12 +7,14 @@
 //   hors_effectif : comptes qui gardent leurs accès, sans valider les congés ni figurer dans le planning et la paie
 //   valideurs     : qui valide les congés, le prioritaire puis le second ; les autres administrateurs ne sont plus proposés
 //   maj_fiches    : date de la liste salaries.csv dont on reprend les adresses e-mail et les équipes pour les comptes existants
+//   equipes       : changements d'équipe, { "prenom.nom": "TRAVAUX 3" }
 //   boite_envoi   : adresse Gmail qui envoie les messages ; son mot de passe se saisit dans Paramètres
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { transaction } = require('./db');
 const { presetGmail } = require('./mail/mailer');
+const { teamName } = require('./lib/names');
 const { loadEmployees } = require('./employees-file');
 
 const FILE_NAME = 'reglages.json';
@@ -75,6 +77,9 @@ function applyRequestedSettings(db, requested, { env = process.env, employees = 
       if (email !== user.email) db.prepare('DELETE FROM password_tokens WHERE user_id = ?').run(user.id);
     }
   });
+  for (const [username, team] of Object.entries(requested.equipes || {})) {
+    once(`requested_team:${username}`, teamName(team), () => db.prepare('UPDATE users SET team = ? WHERE username = ?').run(teamName(team), username).changes > 0);
+  }
   once('requested_mailbox', String(requested.boite_envoi || ''), () => presetGmail(db, requested.boite_envoi, env));
 }
 

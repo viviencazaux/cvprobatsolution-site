@@ -75,4 +75,11 @@ test('adresses et équipes livrées : reprises une seule fois dans les comptes e
   db.exec("UPDATE users SET email = 'nouvelle@example.test', team = 'BUREAU' WHERE username = 'alice.bernard'");
   deliver();
   assert.deepEqual(read('alice.bernard'), ['nouvelle@example.test', 'BUREAU'], 'les changements faits dans l’application restent');
+  // Changement d'équipe livré ensuite : une seule personne est touchée, une seule fois
+  const move = () => applyRequestedSettings(db, { maj_fiches: '2026-12-23', equipes: { 'nina.roux': 'travaux 3' } }, { env: {}, employees });
+  move();
+  assert.deepEqual([read('nina.roux')[1], read('alice.bernard')[1]], ['TRAVAUX 3', 'BUREAU']);
+  db.exec("UPDATE users SET team = 'TRAVAUX 1' WHERE username = 'nina.roux'");
+  move();
+  assert.equal(read('nina.roux')[1], 'TRAVAUX 1');
 });

@@ -1,6 +1,6 @@
 {
   "name": "aeroclim-conges",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Application web de gestion des congés AEROCLIM",
   "main": "server.js",
