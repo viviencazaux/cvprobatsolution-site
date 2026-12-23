@@ -38,11 +38,23 @@ function componentsReady() {
   });
 }
 
-function installComponents() {
-  console.log('Installation des composants, une minute environ (connexion Internet nécessaire)...\n');
+function tryInstall() {
   // Sous Windows, « npm » est un fichier .cmd : il faut passer par l'interpréteur de commandes
   var r = spawnSync('npm ci --omit=dev --no-audit --no-fund', { cwd: APP_DIR, stdio: 'inherit', shell: true });
-  if (r.status === 0 && componentsReady()) return;
+  return r.status === 0 && componentsReady();
+}
+
+function installComponents() {
+  console.log('Installation des composants, une minute environ (connexion Internet nécessaire)...\n');
+  if (tryInstall()) return;
+  // Un antivirus ou une installation interrompue peut avoir laissé un dossier que npm ne sait pas nettoyer
+  console.log('\nNouvel essai, à partir de zéro...\n');
+  try {
+    fs.rmSync(path.join(APP_DIR, 'node_modules'), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (err) {
+    console.log(err.message);
+  }
+  if (tryInstall()) return;
   stop(
     "Les composants n'ont pas pu être installés.\n" +
       "Vérifiez la connexion Internet et fermez les autres fenêtres noires de l'application, puis relancez ce fichier.\n" +

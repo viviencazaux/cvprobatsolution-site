@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeUsername, titleCase, slug } = require('./lib/names');
+const { isEmail } = require('./lib/text');
 
 const FILE_NAME = 'salaries.csv';
 
@@ -48,7 +49,7 @@ function parseEmployees(text) {
       last_name,
       first_name,
       username,
-      email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+      email: isEmail(email) ? email : null,
       role: /^admin/i.test(get(c, idx.role)) ? 'admin' : 'employee',
       validatorRank: Number(get(c, idx.rank)) || null,
     });

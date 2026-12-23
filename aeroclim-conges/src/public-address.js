@@ -53,10 +53,13 @@ function createPublicAddress({ settings, config, fetchHealth = defaultFetch, onR
   };
 }
 
-/** L'application répond-elle à cette adresse ? (page d'attente, certificat absent ou domaine inconnu : non) */
+/**
+ * L'application répond-elle à cette adresse ? (page d'attente, domaine inconnu ou certificat absent : non)
+ * La première visite d'un domaine qui vient d'être relié déclenche l'obtention de son certificat : elle peut durer.
+ */
 async function defaultFetch(url) {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' });
+    const res = await fetch(url, { signal: AbortSignal.timeout(45_000), redirect: 'error' });
     return res.ok && (await res.json()).app === 'aeroclim-conges';
   } catch {
     return false;

@@ -44,17 +44,14 @@ async function askPassword(ask, user) {
   console.log('\nChoisissez le mot de passe : au moins 8 caractères, avec une lettre et un chiffre.');
   for (;;) {
     const password = await ask('Mot de passe : ');
-    const again = await ask('Confirmez le mot de passe : ');
-    if (password !== again) {
-      console.log('Les deux saisies ne correspondent pas, recommencez.');
-      continue;
-    }
     try {
       passwords.checkRules(password, user);
-      return password;
     } catch (err) {
-      console.log(err.message);
+      console.log(`${err.message} Recommencez.`);
+      continue;
     }
+    if ((await ask('Confirmez le mot de passe : ')) === password) return password;
+    console.log('Les deux saisies ne correspondent pas, recommencez.');
   }
 }
 

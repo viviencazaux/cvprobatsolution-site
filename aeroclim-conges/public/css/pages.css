@@ -381,6 +381,7 @@ main.is-loading { opacity: .45; transition: opacity .2s; }
 .pay td.is-text input:focus:not(td:last-child input) { right: auto; left: 2px; }
 .pay tfoot > tr > * { position: sticky; bottom: 0; z-index: 3; height: 34px; background: var(--jaune); font-weight: 750; text-align: center; border: 0; font-variant-numeric: tabular-nums; }
 .pay tfoot th { left: 0; z-index: 4; padding-left: 10px; text-align: left; }
+@media (max-width: 1340px) { .pay thead tr:last-child th { padding-inline: 1px; font-size: 12px; } }
 .differs { width: 24px; height: 24px; margin: -3px 0; vertical-align: middle; color: var(--rouge); }
 .differs .ico { width: 15px; height: 15px; }
 

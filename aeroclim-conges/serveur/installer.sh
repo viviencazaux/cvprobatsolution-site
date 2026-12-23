@@ -172,7 +172,7 @@ SANS_DETAIL=1 executer docker image prune -f --filter label=fr.aeroclim.applicat
 info "Application démarrée."
 
 # ---------- Adresse et certificat ----------
-repond() { curl -fsS --max-time 8 "https://$1/health"; }
+repond() { curl -fsS --max-time 30 "https://$1/health"; } # la première réponse attend le certificat
 adresses_ipv4() { getent ahostsv4 "$DOMAINE" | awk '{print $1}' | sort -u | paste -sd ' ' || true; }
 ipv6_etrangere() { # adresse IPv6 du domaine qui n'est pas celle de ce serveur
   local a
@@ -185,7 +185,7 @@ titre "Vérification de l'adresse et du HTTPS (jusqu'à une minute)"
 resolvectl flush-caches >/dev/null 2>&1 || true
 en_ligne=''
 if [[ " $(adresses_ipv4) " == *" $IP "* ]]; then
-  if attendre 60 repond "$DOMAINE"; then en_ligne=definitive; fi
+  if attendre 45 repond "$DOMAINE"; then en_ligne=definitive; fi
   domaine_pret=true
 else
   domaine_pret=false
@@ -218,7 +218,7 @@ if [ "$en_ligne" != definitive ]; then
     info "À demander à la personne qui gère $zone : ajouter un enregistrement"
     info "    type A, nom « ${DOMAINE%%.*} », valeur $IP"
     info "sans toucher aux autres, en particulier les MX (e-mails de l'entreprise)."
-    info "Ensuite, l'application passe toute seule à l'adresse https://$DOMAINE"
+    info "Une fois l'enregistrement ajouté, l'application passera toute seule à l'adresse https://$DOMAINE"
   else
     etrangere=$(ipv6_etrangere || true)
     if [ -n "$etrangere" ]; then
@@ -234,6 +234,7 @@ if $nouvelle && [ -f data/identifiants-initiaux.csv ]; then
   titre "Mots de passe provisoires des administrateurs"
   tr -d '\r' <data/identifiants-initiaux.csv | awk -F';' '$5 == "Administrateur" { printf "  %-28s %s\n", $3, $4 }'
   info ""
-  info "Ils sont à changer à la première connexion. Ceux des salariés se téléchargent dans l'application (Paramètres)."
+  info "Ils sont à changer à la première connexion. Les salariés, eux, créent leur mot de passe avec l'invitation"
+  info "envoyée depuis le menu Salariés de l'application, une fois la boîte d'envoi réglée dans Paramètres."
 fi
 echo

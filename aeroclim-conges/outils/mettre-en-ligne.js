@@ -32,13 +32,15 @@ let step = 0;
 const heading = (t) => say(`\n${bold(`${++step}. ${t}`)}`);
 
 async function ask(question, fallback = '') {
-  // Une interface par question : elle doit être fermée quand SSH prend la main sur le clavier
+  // Une interface par question : elle doit être fermée quand SSH prend la main sur le clavier…
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const answer = await new Promise((resolve) => {
     rl.once('close', () => resolve(null));
     rl.question(`${question}${fallback ? ` [${fallback}]` : ''} : `, resolve);
   });
   rl.close();
+  // … et Node.js ne rend vraiment le clavier qu'au tour suivant : sans cette attente, sous Windows, il avalerait le mot de passe tapé pour SSH
+  await new Promise((resolve) => setImmediate(resolve));
   if (answer === null) throw new Stop('Abandon.');
   return answer.trim() || fallback;
 }
@@ -352,7 +354,8 @@ async function main() {
   }
   say(`  ${green(`C'est en ligne : ${address}`)}`);
   if (address === temporaryUrl) {
-    say(`  Cette adresse est provisoire. Elle passera toute seule à ${finalUrl} quand le domaine sera réglé (voir ci-dessus).`);
+    say(`  Cette adresse est provisoire. Dès que le domaine sera réglé (voir ci-dessus), l'application passera toute seule à ${finalUrl}`);
+    say('  et les administrateurs seront prévenus.');
   }
   say('  Pour installer une prochaine version : relancez simplement ce fichier.');
   openBrowser(address);

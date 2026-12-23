@@ -1,174 +1,128 @@
-# AEROCLIM – Gestion des congés
+# AEROCLIM Congés
 
-Application web de gestion des congés de l'entreprise AEROCLIM.
+Application de gestion des congés et de préparation de la paie d'AEROCLIM : demandes, validation, planning partagé, éléments de paie du mois et export Excel.
 
-## Fonctionnalités
+- **Utiliser l'application sur un ordinateur** : [ci-dessous](#sur-un-ordinateur-windows)
+- **La mettre en ligne** : [sur un VPS OVH](#mettre-en-ligne-sur-un-vps-ovh)
+- **Comprendre le code** : [organisation](#organisation-du-code)
 
-**Accès à l'application**
-- Connexion avec l'identifiant (`prenom.nom`) ou l'adresse e-mail
-- **Première connexion** : le salarié saisit son adresse e-mail (celle enregistrée par l'administration), reçoit
-  un e-mail de confirmation et crée son mot de passe via le lien (valable 48 h, usage unique)
-- **Mot de passe oublié** : lien de réinitialisation envoyé par e-mail (valable 1 h, usage unique)
-- Les administrateurs peuvent envoyer le lien de première connexion à un salarié ou à tous les salariés jamais
-  connectés en un clic (onglet Salariés)
-- Ces fonctions nécessitent l'envoi d'e-mails configuré (onglet Paramètres). En ligne, renseignez aussi
-  l'adresse de l'application dans les Paramètres : les liens envoyés par e-mail l'utilisent.
+## Sur un ordinateur Windows
 
-**Pour chaque salarié**
-- Tableau de bord : compteur des congés payés pris, à venir et en attente, et des autres absences, par année
-- Demande d'absence : congés payés, arrêt maladie, événement familial, congé sans solde, absence exceptionnelle, avec gestion des demi-journées
-- Calcul automatique : congés payés en jours ouvrables (lundi → samedi, règle de la caisse du BTP), autres absences en jours ouvrés, hors jours fériés français
-- Suivi et annulation de ses demandes
-- Planning partagé de l'équipe (les collègues voient « Absent », sans le motif)
-- Choix des valideurs à chaque demande : valideur prioritaire (l'administrateur principal par défaut) et second valideur
-  (le second administrateur par défaut)
-- Notifications dans l'application **et par e-mail** à l'adresse enregistrée dans l'application : les deux valideurs
-  reçoivent la demande, le salarié reçoit une confirmation d'envoi puis la décision ; l'autre valideur est prévenu
-  quand la demande a été traitée
+1. Installer Node.js, version « LTS » : https://nodejs.org/fr (une seule fois ; la version 22.13 est le minimum).
+2. Double-cliquer sur `demarrer-windows.bat`. Le premier démarrage installe les composants, puis le navigateur s'ouvre sur http://localhost:3000.
+3. Garder la fenêtre noire ouverte pendant l'utilisation. La fermer arrête l'application.
 
-**Pour les administrateurs** (l'administrateur principal, le second administrateur)
-- Validation ou refus des demandes (motif obligatoire en cas de refus), avec la liste des collègues déjà absents
-- Un administrateur ne peut pas valider sa propre demande : c'est l'autre administrateur qui le fait
-- Saisie directe d'une absence (ex. arrêt maladie), annulation d'une absence acceptée
-- Gestion des salariés : ajout, modification, désactivation, rôle, date d'entrée, compteurs de l'année
-- Adresses e-mail visibles et saisissables directement dans la liste des salariés, avec le nombre de salariés
-  sans adresse et un filtre pour les retrouver
-- Réinitialisation des mots de passe
-- Export CSV (ouvrable dans Excel) de toutes les absences d'une année
+Au tout premier démarrage, un compte est créé pour chaque personne de `salaries.csv`. Les mots de passe provisoires sont dans `data/identifiants-initiaux.csv` : chacun change le sien à sa première connexion.
 
-**Paramètres** (onglet réservé aux administrateurs)
-- Boîte e-mail qui envoie les notifications (OVH, Gmail…), avec test d'envoi et message d'erreur explicite
-- Valideurs proposés par défaut dans « Nouvelle demande », et adresse e-mail de chaque administrateur
-- Adresse de l'application, ajoutée en lien dans les e-mails
+| Fichier | Rôle |
+| --- | --- |
+| `demarrer-windows.bat` | Démarre l'application sur ce poste |
+| `creer-admin-windows.bat` | Crée un administrateur, ou lui redonne un mot de passe |
+| `mettre-en-ligne-windows.bat` | Installe ou met à jour l'application sur le serveur |
+| `salaries.csv` | Liste de départ : `Nom;Prénom;E-mail;Rôle;Valideur` (absente du dépôt, car nominative) |
+| `data/` | Base de données et sauvegardes : **à ne jamais supprimer** |
 
-**Saisie de paie** (onglet « Paie », réservé aux administrateurs)
-- Chaque fin de mois, saisie par salarié des éléments variables : paniers repas, absences (congés payés,
-  maladie, événement familial, sans solde, absence exceptionnelle), heures supplémentaires à 25 % et 50 %, primes
-  (montant et motif), grands déplacements, indemnités de trajet, acompte, observations
-- Absences et paniers repas préremplis depuis les congés acceptés (repas = jours ouvrés du mois − jours ouvrés d'absence),
-  modifiables ; un ⚠ signale une saisie qui ne correspond plus aux congés acceptés
-- « Clôturer le mois » fige la saisie et prévient l'autre administrateur ; le mois peut être rouvert pour correction
-- Export Excel (.xlsx) mis en forme aux couleurs AEROCLIM, avec totaux, prêt à envoyer au cabinet de paie
+**Mettre à jour** : fermer la fenêtre noire, extraire la nouvelle archive dans le même dossier en remplaçant les fichiers, relancer `demarrer-windows.bat`. Le dossier `data` n'est pas dans l'archive : il est conservé, et la base est adaptée automatiquement (une copie de l'ancienne est gardée dans `data/sauvegardes`).
 
-## Règles de calcul
+## Mettre en ligne sur un VPS OVH
 
-- **Congés payés** : AEROCLIM relève de la caisse des congés payés du BTP (CIBTP), qui calcule les droits et
-  verse les congés payés. L'application **ne calcule aucun solde** : elle compte les jours posés (pris, à venir,
-  en attente), en **jours ouvrables** (lundi → samedi, hors dimanches et jours fériés) comme la caisse.
-  Le mode de décompte se change dans l'onglet Paramètres (jours ouvrés possibles).
-- **Autres absences** : comptées en jours ouvrés (lundi → vendredi, hors jours fériés).
-- **RTT** : désactivés (pas d'accord RTT dans l'entreprise). Ils peuvent être réactivés dans l'onglet Paramètres,
-  comme les autres types d'absence.
-- Les compteurs d'une année regroupent les absences qui commencent dans cette année.
+Il faut :
 
-## Envoi des e-mails
+- un **VPS** sous Ubuntu 24.04 (la plus petite offre suffit pour 40 personnes) ;
+- le droit d'ajouter **un enregistrement DNS** au domaine, ou la personne qui le gère.
 
-Les e-mails partent vers l'adresse renseignée pour chaque personne (liste des salariés ou page « Mon profil »).
-Pour activer l'envoi, un administrateur ouvre l'onglet **Paramètres** (réservé aux administrateurs), choisit le
-fournisseur (OVH, Gmail…), saisit l'adresse et le mot de passe de la boîte qui enverra les notifications,
-enregistre puis clique sur « Envoyer un e-mail de test ». En cas d'échec, la cause est indiquée (mot de passe
-refusé, serveur injoignable…). Il est aussi possible d'utiliser un fichier `.env` (voir `.env.example`).
+### Depuis Windows (conseillé)
 
-## Lancer en local
+Double-cliquer sur `mettre-en-ligne-windows.bat` et répondre aux questions : adresse IP du serveur, utilisateur (`ubuntu`), adresse voulue (`conges.aeroclim.fr`), mot de passe du serveur. L'assistant envoie l'application, l'installe et vérifie qu'elle répond. Relancer le même fichier installe une nouvelle version, sans toucher aux données du serveur.
 
-**Sous Windows, le plus simple :** installer Node.js (version LTS, https://nodejs.org), puis double-cliquer sur
-`demarrer-windows.bat`. Le navigateur s'ouvre sur l'application.
+### Directement sur le serveur
 
-**Ou en ligne de commande :**
-
-Prérequis : Node.js 22.5 ou plus récent.
+Copier l'archive sur le serveur, puis :
 
 ```bash
-cd aeroclim-conges
-npm install
-npm start
+unzip aeroclim-conges.zip -d ~/aeroclim-envoi      # sudo apt install -y unzip si besoin
+sudo bash ~/aeroclim-envoi/serveur/installer.sh conges.aeroclim.fr
+rm -rf ~/aeroclim-envoi
 ```
 
-Ouvrez ensuite http://localhost:3000.
+Pour reprendre les comptes et les réglages d'un poste, placer sa base dans `~/aeroclim-envoi/data/conges.db` **avant** la première installation. Elle s'exporte, application ouverte ou fermée, avec `node src/cli.js snapshot conges.db`.
 
-Au premier démarrage, les 40 comptes sont créés et leurs **mots de passe provisoires** sont écrits dans
-`data/identifiants-initiaux.csv`. Ce fichier est à transmettre aux salariés, puis à **supprimer**. Chacun doit
-choisir son propre mot de passe à sa première connexion.
+### Ce que fait l'installation
 
-Tests automatiques : `npm test`
+`serveur/installer.sh` peut être relancé sans risque. Il :
 
-### Outils de secours
+1. copie l'application dans `/opt/aeroclim-conges` (les données du serveur et le fichier `.env` sont conservés) ;
+2. installe Docker s'il manque, et une protection contre les tentatives de connexion au serveur (fail2ban, mises à jour de sécurité automatiques) ;
+3. démarre deux conteneurs : l'application, et Caddy qui gère le HTTPS ;
+4. vérifie l'adresse et affiche ce qu'il reste à faire. Le journal est dans `/var/log/aeroclim-conges-installation.log`.
 
-Sous Windows, `creer-admin-windows.bat` crée un compte administrateur avec le mot de passe de votre choix.
+### Le nom de domaine
+
+Dans la zone DNS du domaine, ajouter **un seul** enregistrement, sans toucher aux autres (en particulier les `MX`, qui font fonctionner les e-mails de l'entreprise) :
+
+| Type | Sous-domaine | Cible |
+| --- | --- | --- |
+| `A` | `conges` | adresse IPv4 du serveur |
+
+En attendant, l'application est utilisable à son adresse provisoire, `https://` suivi de l'adresse IP. Elle vérifie toutes les cinq minutes si le domaine mène à elle : dès que c'est le cas, elle obtient son certificat, utilise la nouvelle adresse dans les e-mails et prévient les administrateurs.
+
+### Entretien
+
+Commandes à lancer dans `/opt/aeroclim-conges` :
+
+| Besoin | Commande |
+| --- | --- |
+| État | `sudo docker compose ps` |
+| Journal | `sudo docker compose logs --tail 100 conges` (ou `caddy` pour l'adresse et le HTTPS) |
+| Redémarrer | `sudo docker compose restart` |
+| Lister les administrateurs | `sudo docker compose exec conges node src/cli.js admins` |
+| Nouveau mot de passe provisoire | `sudo docker compose exec conges node src/cli.js reset-password prenom.nom` |
+| Créer un administrateur | `sudo docker compose exec conges node src/cli.js create-admin` |
+
+**Sauvegardes** : une copie par jour est gardée 30 jours dans `data/sauvegardes`, sur le serveur lui-même. Il faut aussi en garder une ailleurs : dans l'application, **Paramètres** permet d'en télécharger une, et OVH propose une sauvegarde automatique du serveur en option.
+
+**Restaurer une sauvegarde** :
 
 ```bash
-node src/cli.js create-admin Prenom NOM            # crée un administrateur (mot de passe demandé)
-node src/cli.js list                              # liste des comptes
-node src/cli.js reset-password l'administrateur principal  # nouveau mot de passe provisoire
+cd /opt/aeroclim-conges
+sudo docker compose stop conges
+sudo mkdir -p data/avant-restauration && sudo mv data/conges.db* data/avant-restauration/
+sudo cp data/sauvegardes/conges-2027-01-15.db data/conges.db
+sudo chown 1000:1000 data/conges.db
+sudo docker compose start conges
 ```
 
-## Logo
+## Règles appliquées
 
-Le logo officiel est `public/img/logo.png` (utilisé dans l'application et dans l'export Excel de paie). Pour le changer,
-remplacez simplement ce fichier.
+- **Congés payés** : l'entreprise relève de la caisse des congés payés du bâtiment (CIBTP), qui calcule les droits. L'application n'affiche donc **aucun solde** : elle compte les jours posés, en jours ouvrables (du lundi au samedi, hors jours fériés). Le décompte en jours ouvrés se choisit dans Paramètres.
+- **Autres absences** (maladie, événement familial, sans solde, absence exceptionnelle) : en jours ouvrés. Les RTT sont désactivés, et réactivables dans Paramètres.
+- **Validation** : le salarié choisit un valideur prioritaire et un second valideur parmi les administrateurs. Les deux sont prévenus et l'un ou l'autre peut répondre. Personne ne valide sa propre demande.
+- **Confidentialité** : sur le planning, les salariés voient qui est absent, jamais le motif.
+- **Paie** : absences et paniers repas sont préremplis depuis les demandes acceptées (paniers = jours ouvrés du mois moins les absences) et restent modifiables. Clôturer un mois fige sa saisie et prévient les autres administrateurs.
 
-## Mise en ligne sur un VPS OVH
+## Sécurité
 
-Prérequis : un VPS (Ubuntu 22.04/24.04 ou Debian 12), un accès SSH, et un enregistrement DNS
-`A` `conges.aeroclim.fr` → adresse IP du VPS (ne pas toucher aux enregistrements MX du domaine).
+Mots de passe chiffrés (bcrypt), sessions révocables, liens de mot de passe à usage unique, limitation des essais de connexion, HTTPS et cookies protégés en ligne, conteneur sans privilèges et en lecture seule. Le mot de passe de la boîte d'envoi n'est jamais réaffiché, mais il est enregistré dans la base : une copie de `data/` se garde comme un document confidentiel.
 
-1. **Installer Docker et Caddy** (Caddy fournit le HTTPS avec un certificat Let's Encrypt automatique) :
-   ```bash
-   curl -fsSL https://get.docker.com | sudo sh
-   sudo apt install -y caddy sqlite3
-   ```
-2. **Copier l'application** sur le serveur (contenu de l'archive dans `/opt/aeroclim-conges`), puis :
-   ```bash
-   cd /opt/aeroclim-conges
-   cp .env.example .env
-   nano .env            # APP_URL=https://conges.aeroclim.fr et COOKIE_SECURE=true
-   mkdir -p data
-   sudo chown -R 1000:1000 data   # l'application tourne avec l'utilisateur 1000 dans le conteneur
-   docker compose up -d --build
-   docker compose logs  # doit afficher « AEROCLIM Congés démarré »
-   ```
-   Les paramètres d'envoi des e-mails se règlent ensuite dans l'application (onglet Paramètres).
-3. **HTTPS** : fichier `/etc/caddy/Caddyfile` :
-   ```
-   conges.aeroclim.fr {
-       reverse_proxy 127.0.0.1:3000
-   }
-   ```
-   puis `sudo systemctl reload caddy`. Ouvrir https://conges.aeroclim.fr.
-4. **Dans l'application** (compte administrateur) : onglet Paramètres → adresse de l'application
-   `https://conges.aeroclim.fr` (indispensable pour les liens « Première connexion » et « Mot de passe oublié »).
+## Organisation du code
 
-### Reprendre les données d'un test local (facultatif)
-
-Arrêter l'application sur le PC (fermer la fenêtre), puis copier **tous** les fichiers `data/conges.db*` du PC
-dans `/opt/aeroclim-conges/data/` sur le serveur, **avant** le premier `docker compose up`, puis refaire
-`sudo chown -R 1000:1000 data`. Ces fichiers contiennent les comptes et le mot de passe de la boîte d'envoi :
-les transmettre de façon sécurisée (pas par un lien public). Ne pas copier `identifiants-initiaux.csv`.
-
-### Mettre à jour l'application
-
-Remplacer les fichiers de `/opt/aeroclim-conges` par ceux de la nouvelle version **sans toucher au dossier
-`data/` ni au fichier `.env`**, puis `docker compose up -d --build`. La base est mise à jour automatiquement.
-
-### Sauvegardes
-
-Toutes les données sont dans `data/conges.db`. Sauvegarde quotidienne à 2 h (crontab de l'utilisateur root) :
-```
-0 2 * * * sqlite3 /opt/aeroclim-conges/data/conges.db ".backup /root/sauvegardes/conges-$(date +\%u).db"
-```
-(créer d'abord le dossier `/root/sauvegardes` ; garde les 7 derniers jours). Copier régulièrement ces sauvegardes
-hors du serveur.
-
-## Structure
+Node.js, Express et la base SQLite intégrée à Node.js. L'interface est en JavaScript sans étape de compilation.
 
 ```
-server.js          démarrage du serveur
-src/app.js         API (authentification, demandes, administration)
-src/balances.js    types d'absence, réglages et compteurs de jours posés
-src/payroll.js     saisie mensuelle de paie et export Excel
-src/calendar.js    jours ouvrés / ouvrables et jours fériés
-src/db.js          base de données SQLite
-src/seed.js        liste initiale des salariés
-public/            interface web (HTML, CSS, JavaScript)
-test/              tests automatiques
+server.js              démarrage, entretien (sauvegarde du jour, comptes des personnes parties)
+src/app.js             assemblage du serveur web ; src/routes/ : une route par écran
+src/requests.js        demandes d'absence ; src/payroll.js : saisie du mois ; src/excel/ : export
+src/mail/              boîte d'envoi, file d'attente et modèles des e-mails
+src/public-address.js  adresse provisoire et passage au domaine
+src/lib/               calendrier français, mots de passe, textes
+public/                interface : css, js/pages (écrans), js/parts (éléments partagés), js/core
+outils/                préparation du poste et assistant de mise en ligne
+serveur/               installation du serveur et réglages de Caddy
+test/                  tests automatiques
+```
+
+```bash
+npm ci          # composants
+npm run dev     # démarre et recharge à chaque modification
+npm test        # tests automatiques
 ```

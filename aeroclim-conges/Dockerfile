@@ -1,4 +1,4 @@
-FROM node:24-alpine
+FROM node:26-alpine
 LABEL fr.aeroclim.application=conges
 ENV NODE_ENV=production DATA_DIR=/app/data PORT=3000 TZ=Europe/Paris
 WORKDIR /app

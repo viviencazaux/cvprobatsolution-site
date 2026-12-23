@@ -2,6 +2,9 @@
 {
 	# Un navigateur qui ouvre l'adresse par IP n'annonce pas de nom : on lui présente le certificat de l'IP
 	default_sni {$IP_SERVEUR}
+	on_demand_tls {
+		ask http://conges:3000/health
+	}
 }
 
 (application) {
@@ -9,8 +12,12 @@
 	reverse_proxy conges:3000
 }
 
-# Adresse définitive : le certificat est obtenu dès que le domaine pointe vers ce serveur
+# Adresse définitive : le certificat est demandé à la première visite, donc dès que le domaine mène à ce serveur.
+# L'application se visite elle-même toutes les cinq minutes jusque-là (src/public-address.js).
 {$DOMAINE} {
+	tls {
+		on_demand
+	}
 	import application
 }
 
