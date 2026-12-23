@@ -162,6 +162,9 @@ test('réglages livrés avec une mise à jour : appliqués une seule fois, puis 
   assert.deepEqual(flags('zoe.abrial'), [0, 0]);
   assert.deepEqual([flags('claire.durand'), flags('hugo.morel')], [[1, 1], [1, 1]]);
   assert.deepEqual(defaults(), [String(id('claire.durand')), String(id('hugo.morel'))]);
+  // Tout compte créé ensuite dans l'application valide s'il est administrateur, comme avant
+  db.exec("INSERT INTO users (username, first_name, last_name, role, password_hash) VALUES ('nouvel.admin', 'Nouvel', 'ADMIN', 'admin', '-')");
+  assert.deepEqual(flags('nouvel.admin'), [1, 1]);
 
   // Changé dans l'application : un redémarrage ne revient pas en arrière
   db.prepare('UPDATE users SET can_validate = 1, on_planning = 1 WHERE username = ?').run('zoe.abrial');
@@ -175,11 +178,14 @@ test('réglages livrés avec une mise à jour : appliqués une seule fois, puis 
   // Une nouvelle demande, livrée plus tard, s'applique à son tour
   applyRequestedSettings(db, { ...REQUESTED, valideurs: ['hugo.morel'] }, { env: {} });
   assert.deepEqual(defaults(), [String(id('hugo.morel')), '']);
-  // Compte absent ou simple salarié : rien n'est changé, et la consigne attend que le compte existe
-  applyRequestedSettings(db, { valideurs: ['claire.durand', 'inconnu.ici'], hors_effectif: ['alice.bernard', 'inconnu.ici'] }, { env: {} });
+  assert.deepEqual(['claire.durand', 'hugo.morel', 'nouvel.admin'].map((u) => flags(u)[0]), [0, 1, 0], 'seules les personnes citées valident');
+  // Compte absent, ou valideur qui n'est pas administrateur : rien n'est changé, et la consigne attend
+  applyRequestedSettings(db, { valideurs: ['claire.durand', 'alice.bernard'], hors_effectif: ['inconnu.ici'] }, { env: {} });
   assert.deepEqual(defaults(), [String(id('hugo.morel')), '']);
-  assert.deepEqual(flags('alice.bernard'), [1, 1]);
-  assert.equal(settingsOf(db)['requested_access_only:alice.bernard'], undefined);
+  assert.equal(settingsOf(db)['requested_access_only:inconnu.ici'], undefined);
+  // Compte créé avec le nom avant le prénom : c'est la même personne
+  applyRequestedSettings(db, { hors_effectif: ['admin.nouvel'] }, { env: {} });
+  assert.deepEqual(flags('nouvel.admin'), [0, 0]);
   applyRequestedSettings(db, {}, { env: {} });
 });
 

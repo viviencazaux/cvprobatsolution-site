@@ -4,8 +4,8 @@
 // Chacun ne s'applique qu'une fois : ce qui est changé ensuite dans l'application est conservé.
 // Ce fichier contient des identifiants : comme salaries.csv, il n'est pas enregistré dans le code source (voir .gitignore).
 //
-//   hors_effectif : administrateurs qui gardent tous leurs accès, sans valider les congés ni figurer dans le planning et la paie
-//   valideurs     : valideurs présélectionnés pour les salariés, le prioritaire puis le second
+//   hors_effectif : comptes qui gardent leurs accès, sans valider les congés ni figurer dans le planning et la paie
+//   valideurs     : qui valide les congés, le prioritaire puis le second ; les autres administrateurs ne sont plus proposés
 //   boite_envoi   : adresse Gmail qui envoie les messages ; son mot de passe se saisit dans Paramètres
 
 const fs = require('node:fs');
@@ -23,6 +23,9 @@ function loadRequestedSettings(dataDir, appDir = path.join(__dirname, '..')) {
   }
   return {};
 }
+
+/** « prenom.nom » comparé mot à mot : le compte est retrouvé même s'il a été créé avec le nom avant le prénom. */
+const words = (username) => [...new Set(username.toLowerCase().split(/[.\s-]+/))].sort().join(' ');
 
 /** Applique ce qui ne l'a pas encore été. Un compte qui n'existe pas encore est traité au démarrage suivant. */
 function applyRequestedSettings(db, requested, { env = process.env } = {}) {
@@ -43,15 +46,16 @@ function applyRequestedSettings(db, requested, { env = process.env } = {}) {
 
   for (const username of names(requested.hors_effectif)) {
     once(`requested_access_only:${username}`, 'oui', () => {
-      const user = adminNamed.get(username);
-      if (!user) return false;
-      db.prepare('UPDATE users SET can_validate = 0, on_planning = 0 WHERE id = ?').run(user.id);
+      const accounts = db.prepare('SELECT id, username FROM users').all().filter((u) => words(u.username) === words(username));
+      if (!accounts.length) return false;
+      for (const { id } of accounts) db.prepare('UPDATE users SET can_validate = 0, on_planning = 0 WHERE id = ?').run(id);
     });
   }
   const validators = names(requested.valideurs).slice(0, 2);
   once('requested_validators', validators.join(','), () => {
     const users = validators.map((username) => adminNamed.get(username));
     if (!users.every(Boolean)) return false;
+    db.prepare('UPDATE users SET can_validate = 0').run();
     for (const u of users) db.prepare('UPDATE users SET can_validate = 1 WHERE id = ?').run(u.id);
     write.run('default_validator_id', String(users[0].id));
     write.run('default_backup_validator_id', String(users[1]?.id || ''));
